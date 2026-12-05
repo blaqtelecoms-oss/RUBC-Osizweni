@@ -1,10 +1,11 @@
 /**
  * The CCEL (Christian Classics Ethereal Library) library.
  *
- * CCEL has no public JSON catalogue, so the church's curated catalogue lives in
- * Supabase (`ccel_library_books`) and each work's sections are fetched one at a
- * time from CCEL's clean HTML endpoint through the fetch-ccel-section Edge
- * Function, which removes the CORS barrier and sanitizes the HTML.
+ * The whole CCEL catalogue lives in Supabase (`ccel_library_books`, kept in step
+ * by supabase/scripts/sync-ccel-catalogue.mjs) alongside the church's own uploads.
+ * A work's table of contents is read on first open through the ccel-work Edge
+ * Function, and each section's text through fetch-ccel-section — both exist
+ * because CCEL sends no CORS headers, and both sanitize what they return.
  */
 
 import { jsPDF } from "jspdf";
@@ -14,34 +15,34 @@ import { ccelHtmlToText, sanitizeCcelHtml } from "./ccelHtml";
 const SECTION_TTL = 30 * 24 * 60 * 60 * 1000;
 const memoryCache = new Map();
 
+/**
+ * The classics tab's filter pills. Categories are the era of the work, derived
+ * from its author's dates when the catalogue is synced.
+ */
 export const LIBRARY_FILTERS = [
   { id: "all", label: "All" },
-  { id: "devotional", label: "Devotional" },
-  { id: "theology", label: "Theology" },
+  { id: "church-fathers", label: "Church Fathers", category: "Church Fathers" },
+  { id: "medieval", label: "Medieval", category: "Medieval" },
+  { id: "reformation", label: "Reformation", category: "Reformation" },
+  { id: "modern", label: "Modern", category: "Modern" },
   { id: "commentaries", label: "Commentaries" },
-  { id: "fathers", label: "Church Fathers" },
-  { id: "church", label: "Church Resources" },
   { id: "bookmarked", label: "Bookmarked" },
 ];
 
+/** The category a filter pill asks the catalogue for, if any. */
+export function filterCategory(filter) {
+  return LIBRARY_FILTERS.find((option) => option.id === filter)?.category || null;
+}
+
 /** Does a catalogue row belong to the selected filter pill? */
 export function matchesFilter(book, filter, bookmarkedIds = new Set()) {
-  switch (filter) {
-    case "devotional":
-      return book.category === "Devotional";
-    case "theology":
-      return book.category === "Theology";
-    case "commentaries":
-      return !!book.is_commentary || /^commentar/i.test(book.category || "");
-    case "fathers":
-      return book.category === "Church Fathers";
-    case "church":
-      return book.source === "church";
-    case "bookmarked":
-      return bookmarkedIds.has(book.id);
-    default:
-      return true;
+  if (filter === "all") return true;
+  if (filter === "bookmarked") return bookmarkedIds.has(book.id);
+  if (filter === "commentaries") {
+    return !!book.is_commentary || /commentar/i.test(book.category || "");
   }
+  const category = filterCategory(filter);
+  return category ? book.category === category : true;
 }
 
 /** Instant search across a book's title, author and description. */
@@ -93,6 +94,73 @@ function sectionCacheKey(book, section) {
   return `rubc-ccel-section:${book.author_slug}/${book.work_slug}/${section.slug}`;
 }
 
+/** The Supabase Edge Function that fronts CCEL for the browser. */
+function functionsEndpoint(name, params) {
+  const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+  const anonKey =
+    import.meta.env.VITE_SUPABASE_ANON_KEY || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+  if (!supabaseUrl) throw new Error("The CCEL reader is not configured.");
+  const query = new URLSearchParams(params);
+  return {
+    url: `${supabaseUrl.replace(/\/+$/, "")}/functions/v1/${name}?${query.toString()}`,
+    headers: anonKey ? { apikey: anonKey, authorization: `Bearer ${anonKey}` } : undefined,
+  };
+}
+
+const workCache = new Map();
+
+/**
+ * A work's table of contents. The catalogue holds a few thousand works, so a
+ * work's sections are read from CCEL the first time it is opened and cached.
+ */
+export async function fetchCcelWork(authorSlug, workSlug) {
+  if (!authorSlug || !workSlug) throw new Error("This work has no readable sections.");
+
+  const key = `rubc-ccel-work:${authorSlug}/${workSlug}`;
+  if (workCache.has(key)) return workCache.get(key);
+  const cached = readLocal(key, SECTION_TTL);
+  if (Array.isArray(cached) && cached.length) {
+    workCache.set(key, cached);
+    return cached;
+  }
+
+  const { url, headers } = functionsEndpoint("ccel-work", {
+    author: authorSlug,
+    work: workSlug,
+  });
+
+  let response;
+  try {
+    response = await fetch(url, { headers });
+  } catch {
+    throw new Error("CCEL could not be reached. Check your connection and try again.");
+  }
+  if (!response.ok) {
+    throw new Error(`CCEL responded ${response.status}. Please try again in a moment.`);
+  }
+
+  const data = await response.json();
+  const sections = (data?.sections || [])
+    .filter((section) => section?.slug)
+    .map((section, index) => ({
+      slug: section.slug,
+      title: section.title || section.slug,
+      order: section.order || index + 1,
+    }));
+  if (!sections.length) throw new Error("CCEL has no contents for this work yet.");
+
+  workCache.set(key, sections);
+  writeLocal(key, sections);
+  return sections;
+}
+
+/** The sections nested under one section — a chapter's parts, a book's chapters. */
+export function childSections(sections, section) {
+  if (!section?.slug) return [];
+  const prefix = `${section.slug}.`;
+  return (sections || []).filter((candidate) => candidate.slug.startsWith(prefix));
+}
+
 /**
  * One section's sanitized HTML. Cached in localStorage so page turns are
  * instant and the last-read sections still open offline.
@@ -111,25 +179,15 @@ export async function fetchCcelSection(book, section) {
     return html;
   }
 
-  const query = new URLSearchParams({
+  const { url, headers } = functionsEndpoint("fetch-ccel-section", {
     author: book.author_slug,
     work: book.work_slug,
     section: section.slug,
   });
 
-  const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-  const anonKey =
-    import.meta.env.VITE_SUPABASE_ANON_KEY || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
-
-  if (!supabaseUrl) throw new Error("The CCEL reader is not configured.");
-  const functionsBase = supabaseUrl.replace(/\/+$/, "");
-
   let response;
   try {
-    response = await fetch(
-      `${functionsBase}/functions/v1/fetch-ccel-section?${query.toString()}`,
-      { headers: anonKey ? { apikey: anonKey, authorization: `Bearer ${anonKey}` } : undefined },
-    );
+    response = await fetch(url, { headers });
   } catch {
     throw new Error("CCEL could not be reached. Check your connection and try again.");
   }

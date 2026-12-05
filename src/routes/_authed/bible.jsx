@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
   BookOpen,
   ChevronLeft,
@@ -354,6 +354,12 @@ function BiblePage() {
             >
               <ChevronRight className="h-4 w-4" aria-hidden="true" />
             </button>
+            <Link
+              to="/library/study-bible"
+              className="ml-auto flex-none rounded-full border border-[var(--line)] px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--brand)] no-underline"
+            >
+              Study Bible
+            </Link>
           </div>
 
           <div className="lg:hidden">{chapterPicker(false)}</div>

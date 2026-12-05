@@ -4,20 +4,37 @@ The library's backend lives in the app's Supabase project.
 
 - `migrations/20261205120000_ccel_library.sql` creates `ccel_library_books` and
   `book_reading_progress`, enables RLS, migrates the church's existing uploads and
-  seeds the curated CCEL catalogue (with each work's table of contents).
+  seeds the first curated CCEL classics.
+- `scripts/sync-ccel-catalogue.mjs` fills `ccel_library_books` with the whole CCEL
+  catalogue (about 1,300 works) read from CCEL's author index. It is additive and
+  safe to re-run; church uploads and hand-written descriptions are never touched.
+  Categories are the era of each work, taken from the author's dates.
 - `functions/fetch-ccel-section/index.js` is the CORS-safe CCEL section fetcher.
-  It is deployed with `verify_jwt = false` because CCEL content is public.
+  It keeps only the reading pane of a page and, when that page is just a chapter
+  heading (or fails), falls back to the work's ThML source so the chapter still
+  reads. Works larger than 4 MB are skipped by that fallback: the reader shows
+  their sub-sections instead of one enormous page.
+- `functions/ccel-work/index.js` returns a work's table of contents, so any
+  catalogue work opens in the reader without a stored section list.
 
-Deploy the function after changing it:
+Both functions are deployed with `verify_jwt = false` because CCEL content is public.
+
+Deploy a function after changing it:
 
 ```bash
-curl -X POST "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/functions/deploy?slug=fetch-ccel-section" \
+curl -X POST "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/functions/deploy?slug=ccel-work" \
   -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
   -H "content-type: multipart/form-data" \
-  --form 'metadata={ "entrypoint_path": "index.js", "name": "fetch-ccel-section", "verify_jwt": false }' \
-  --form "file=@supabase/functions/fetch-ccel-section/index.js"
+  --form 'metadata={ "entrypoint_path": "index.js", "name": "ccel-work", "verify_jwt": false }' \
+  --form "file=@supabase/functions/ccel-work/index.js"
 ```
 
-The curated catalogue was built from CCEL's own `{work}.toc.html` pages, so every
-section slug in `sections` is a real CCEL section. The reader fetches sections from
+The catalogue's section slugs come from CCEL's own `{work}.toc.html` pages, so every
+slug is a real CCEL section. The reader fetches sections from
 `https://www.ccel.org/ccel/{author_slug}/{work_slug}/{section_slug}.html?html=true`.
+
+## The Study Bible
+
+The Study Bible reads the King James text and its commentary straight from the
+Free Use Bible API (`https://bible.helloao.org`), which is public and CORS-open:
+no Supabase table, function or key is involved.

@@ -18,9 +18,10 @@ import TableOfContents from "@/components/library/TableOfContents";
 import { supabase } from "@/lib/supabase";
 import { getReadingProgress, saveReadingProgress } from "@/lib/readingProgress";
 import {
+  childSections,
   downloadSectionPdf,
   fetchCcelSection,
-  sectionAt,
+  fetchCcelWork,
   sectionIndexFor,
   sectionProgress,
 } from "@/lib/ccel";
@@ -65,6 +66,7 @@ function CcelReader() {
   const search = Route.useSearch();
 
   const [book, setBook] = useState(null);
+  const [toc, setToc] = useState([]);
   const [state, setState] = useState("loading");
   const [error, setError] = useState(null);
   const [sectionIndex, setSectionIndex] = useState(0);
@@ -87,6 +89,7 @@ function CcelReader() {
     setState("loading");
     setError(null);
     setBook(null);
+    setToc([]);
     setSectionHtml("");
 
     (async () => {
@@ -107,6 +110,21 @@ function CcelReader() {
         return;
       }
 
+      // Catalogue works store no section list: read their contents on first open.
+      let sections = data.sections || [];
+      if (!sections.length) {
+        try {
+          sections = await fetchCcelWork(data.author_slug, data.work_slug);
+        } catch (tocError) {
+          if (!alive) return;
+          setError(tocError?.message || "We couldn’t open this book.");
+          setState("error");
+          return;
+        }
+        if (!alive) return;
+        setToc(sections);
+      }
+
       let progress = null;
       try {
         progress = await getReadingProgress(supabase, bookId);
@@ -116,8 +134,8 @@ function CcelReader() {
       if (!alive) return;
 
       const wanted = search.section
-        ? sectionIndexFor(data, search.section)
-        : sectionIndexFor(data, progress?.current_section_index || 0);
+        ? sectionIndexFor({ sections }, search.section)
+        : sectionIndexFor({ sections }, progress?.current_section_index || 0);
 
       setBook(data);
       setSaved(!!progress?.is_bookmarked);
@@ -130,8 +148,11 @@ function CcelReader() {
     };
   }, [bookId, search.section]);
 
-  const section = book ? sectionAt(book, sectionIndex) : null;
-  const sections = book?.sections || [];
+  const sections = book?.sections?.length ? book.sections : toc;
+  const section = sections.length
+    ? sections[Math.min(Math.max(sectionIndex, 0), sections.length - 1)]
+    : null;
+  const children = childSections(sections, section);
 
   // Fetch the open section through the CCEL function, then cache it.
   useEffect(() => {
@@ -405,6 +426,31 @@ function CcelReader() {
             dangerouslySetInnerHTML={{ __html: sectionHtml }}
           />
         )}
+
+        {children.length && sectionState === "ready" && sectionHtml.replace(/<[^>]+>/g, " ").trim().length < 400 ? (
+          <div className="mt-5 border-t pt-4" style={{ borderColor: palette.border }}>
+            <p
+              className="mb-2 text-[9px] font-semibold uppercase tracking-[0.18em]"
+              style={{ color: palette.muted }}
+            >
+              Continues in
+            </p>
+            <ul className="space-y-1.5">
+              {children.map((child) => (
+                <li key={child.slug}>
+                  <button
+                    type="button"
+                    onClick={() => setSectionIndex(sections.indexOf(child))}
+                    className="text-left font-serifd text-[14px] underline decoration-1 underline-offset-2"
+                    style={{ color: palette.text }}
+                  >
+                    {child.title}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
       </article>
 
       <div className="mt-4">
