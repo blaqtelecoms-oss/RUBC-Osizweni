@@ -1,23 +1,30 @@
-import { createClientFromRequest, getAccessToken } from "@base44/sdk";
 import { createMiddleware } from "@tanstack/react-start";
 import { getRequest, setResponseStatus } from "@tanstack/react-start/server";
+import { supabase } from "@/lib/supabase";
+import { createServerCompat } from "@/lib/supabase.server";
 
 // Both middlewares hand handlers the same lazy `context.getBase44()`: a
-// function, not the client, because the client needs the platform headers and
-// a handler that never touches Base44 must still answer without them. The
-// platform sets those headers on every request that reaches the server; a
-// visitor's Authorization header makes the client act as that visitor.
-const withGetBase44 = (next, request = getRequest()) => {
-  let client;
-  return next({ context: { getBase44: () => (client ??= createClientFromRequest(request)) } });
+// function, not the client, because it reads the caller's Supabase token from
+// the request. A handler that never touches the database must still answer
+// without one.
+const bearerToken = (request) => {
+  const header = request?.headers?.get("Authorization") || "";
+  return header.startsWith("Bearer ") ? header.slice(7) : null;
 };
 
-// Applied to every server function by src/start.js: sends the visitor's Base44
-// access token with the call so `context.getBase44()` acts as the visitor (entity
-// access rules apply). Anonymous visitors send nothing and get an anonymous client.
+const withGetBase44 = (next, request = getRequest()) => {
+  const token = bearerToken(request);
+  let client;
+  return next({ context: { getBase44: () => (client ??= createServerCompat(token)) } });
+};
+
+// Applied to every server function by src/start.js: forwards the visitor's
+// Supabase access token so `context.getBase44()` acts as them (RLS applies).
 export const authMiddleware = createMiddleware({ type: "function" })
   .client(async ({ next }) => {
-    const token = typeof window === "undefined" ? null : getAccessToken();
+    if (typeof window === "undefined") return next();
+    const { data } = await supabase.auth.getSession();
+    const token = data.session?.access_token;
     return next({ headers: token ? { Authorization: `Bearer ${token}` } : {} });
   })
   .server(({ next }) => withGetBase44(next));
@@ -28,7 +35,7 @@ export const base44RequestMiddleware = createMiddleware({ type: "request" }).ser
   withGetBase44(next, request),
 );
 
-// Only an auth rejection means "not signed in"; outages and rate limits propagate as themselves.
+// Only an auth rejection means "not signed in"; outages propagate as themselves.
 const currentUser = (context) =>
   context
     .getBase44()
@@ -50,9 +57,9 @@ export const requireUser = createMiddleware({ type: "function" }).server(async (
   return next({ context: { user } });
 });
 
-// The same for a server route: `server: { middleware: [requireUserRoute], handlers }` answers
-// anonymous callers with 401 and sets `context.user`. Only on src/routes/api/* files: a route's
-// middleware also runs for every route under it, and page navigations carry no token.
+// The same for a server route: `server: { middleware: [requireUserRoute], handlers }`
+// answers anonymous callers with 401 and sets `context.user`. Only on
+// src/routes/api/* files: a route's middleware also runs for every route under it.
 export const requireUserRoute = createMiddleware({ type: "request" }).server(async ({ next, context }) => {
   const user = await currentUser(context);
   if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
