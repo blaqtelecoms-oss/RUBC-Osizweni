@@ -56,10 +56,12 @@ export function AuthProvider({ children }) {
       isLoadingAuth: isPending,
       authError: data?.error ?? (error ? { type: "unknown", message: error.message ?? "Failed to load session" } : null),
       refresh: () => queryClient.fetchQuery({ ...authQuery, staleTime: 0 }),
-      logout: async () => {
+      logout: async (redirectTo = "/login") => {
         queryClient.setQueryData(authQuery.queryKey, { user: null, error: null });
-        await supabase.auth.signOut();
-        window.location.href = `${window.location.origin}/login`;
+        const { error: signOutError } = await supabase.auth.signOut();
+        if (signOutError) throw signOutError;
+        const target = new URL(redirectTo, window.location.origin);
+        window.location.href = target.origin === window.location.origin ? target.href : `${window.location.origin}/login`;
       },
       // Full-page sign-in: /login with the current page as the way back.
       navigateToLogin: () => {

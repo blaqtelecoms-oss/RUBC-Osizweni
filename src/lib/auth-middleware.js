@@ -1,25 +1,23 @@
 import { createMiddleware } from "@tanstack/react-start";
 import { getRequest, setResponseStatus } from "@tanstack/react-start/server";
 import { supabase } from "@/lib/supabase";
-import { createServerCompat } from "@/lib/supabase.server";
+import { createServerSupabase } from "@/lib/supabase.server";
+import { toAppUser } from "@/lib/supabase-user";
 
-// Both middlewares hand handlers the same lazy `context.getBase44()`: a
-// function, not the client, because it reads the caller's Supabase token from
-// the request. A handler that never touches the database must still answer
-// without one.
+// The lazy context avoids creating Supabase clients for handlers that do not use them.
 const bearerToken = (request) => {
   const header = request?.headers?.get("Authorization") || "";
   return header.startsWith("Bearer ") ? header.slice(7) : null;
 };
 
-const withGetBase44 = (next, request = getRequest()) => {
+const withGetSupabase = (next, request = getRequest()) => {
   const token = bearerToken(request);
-  let client;
-  return next({ context: { getBase44: () => (client ??= createServerCompat(token)) } });
+  let clients;
+  return next({ context: { getSupabase: () => (clients ??= createServerSupabase(token)) } });
 };
 
 // Applied to every server function by src/start.js: forwards the visitor's
-// Supabase access token so `context.getBase44()` acts as them (RLS applies).
+// Supabase access token so RLS scopes its database requests to that visitor.
 export const authMiddleware = createMiddleware({ type: "function" })
   .client(async ({ next }) => {
     if (typeof window === "undefined") return next();
@@ -27,23 +25,34 @@ export const authMiddleware = createMiddleware({ type: "function" })
     const token = data.session?.access_token;
     return next({ headers: token ? { Authorization: `Bearer ${token}` } : {} });
   })
-  .server(({ next }) => withGetBase44(next));
+  .server(({ next }) => withGetSupabase(next));
 
 // Applied to every request by src/start.js, so a server route handler
-// (`server.handlers`) receives the same `context.getBase44()` as a server function.
-export const base44RequestMiddleware = createMiddleware({ type: "request" }).server(({ next, request }) =>
-  withGetBase44(next, request),
+// (`server.handlers`) receives the same request-scoped Supabase clients.
+export const supabaseRequestMiddleware = createMiddleware({ type: "request" }).server(({ next, request }) =>
+  withGetSupabase(next, request),
 );
 
 // Only an auth rejection means "not signed in"; outages propagate as themselves.
-const currentUser = (context) =>
-  context
-    .getBase44()
-    .auth.me()
-    .catch((error) => {
-      if (error?.status === 401 || error?.status === 403) return null;
-      throw error;
-    });
+const currentUser = async (context) => {
+  const { accessToken, client } = context.getSupabase();
+  if (!accessToken) return null;
+
+  const { data, error } = await client.auth.getUser(accessToken);
+  if (error) {
+    if (error.status === 401 || error.status === 403) return null;
+    throw error;
+  }
+  if (!data?.user) return null;
+
+  const { data: profile, error: profileError } = await client
+    .from("profiles")
+    .select("*")
+    .eq("id", data.user.id)
+    .maybeSingle();
+  if (profileError) throw profileError;
+  return toAppUser(data.user, profile);
+};
 
 // Neither middleware authenticates anyone. Add this to a server function that
 // needs a signed-in caller; it rejects anonymous callers and sets `context.user`:

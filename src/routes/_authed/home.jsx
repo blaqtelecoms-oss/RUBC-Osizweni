@@ -11,7 +11,6 @@ import { HomeContinueReading } from "@/components/library/ContinueReading";
 import { useAuth } from "@/lib/AuthContext";
 import { displayName, firstName, useMemberProfile } from "@/lib/memberProfile";
 import { useList } from "@/lib/useList";
-import { base44 } from "@/api/base44Client";
 import { greeting, isWeekly, nextOccurrence } from "@/lib/format";
 
 export const Route = createFileRoute("/_authed/home")({

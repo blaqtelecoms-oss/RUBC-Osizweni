@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import PageTitle from "@/components/shell/PageTitle";
 import EmptyState from "@/components/shell/EmptyState";
 import EventRow from "@/components/events/EventRow";
-import { base44 } from "@/api/base44Client";
+import { supabaseData } from "@/api/base44Client";
 import { useList } from "@/lib/useList";
 import { isWeekly, nextOccurrence } from "@/lib/format";
 
@@ -41,10 +41,10 @@ function EventsPage() {
     const existing = reminderFor(event.id);
     try {
       if (existing) {
-        await base44.entities.EventReminder.delete(existing.id);
+        await supabaseData.entities.EventReminder.delete(existing.id);
         toast("Reminder turned off", { description: event.title });
       } else {
-        await base44.entities.EventReminder.create({
+        await supabaseData.entities.EventReminder.create({
           event_id: event.id,
           event_title: event.title,
           starts_at: event.starts_at,
@@ -60,7 +60,7 @@ function EventsPage() {
 
   const changeTiming = async (reminder, minutes) => {
     try {
-      await base44.entities.EventReminder.update(reminder.id, { remind_before_min: minutes });
+      await supabaseData.entities.EventReminder.update(reminder.id, { remind_before_min: minutes });
       reminders.reload();
       toast("Reminder updated", {
         description: minutes === 60 ? "1 hour before" : "1 day before",

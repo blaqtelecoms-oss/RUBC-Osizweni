@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import EmptyState from "@/components/shell/EmptyState";
-import { base44 } from "@/api/base44Client";
+import { supabaseData } from "@/api/base44Client";
 import { useAuth } from "@/lib/AuthContext";
 import { useList } from "@/lib/useList";
 import {
@@ -192,9 +192,9 @@ function BiblePage() {
     const existing = chapterHighlights.find((h) => Number(h.verse) === verseNumber);
     try {
       if (existing) {
-        await base44.entities.BibleHighlight.delete(existing.id);
+        await supabaseData.entities.BibleHighlight.delete(existing.id);
       } else {
-        await base44.entities.BibleHighlight.create({
+        await supabaseData.entities.BibleHighlight.create({
           translation: "KJV",
           book,
           chapter: Number(chapter),

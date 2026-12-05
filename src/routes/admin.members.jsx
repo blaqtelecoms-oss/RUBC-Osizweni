@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import PageTitle from "@/components/shell/PageTitle";
 import EmptyState from "@/components/shell/EmptyState";
 import Drawer from "@/components/admin/Drawer";
-import { base44 } from "@/api/base44Client";
+import { supabaseData } from "@/api/base44Client";
 import { billingRoles, ROLE_OPTIONS } from "@/lib/roles";
 import { csvDownload, fmtDate, initials } from "@/lib/format";
 import { inviteMember, updateMember } from "@/lib/server-fns";
@@ -30,7 +30,7 @@ function AdminMembers() {
   const load = async () => {
     setError(null);
     try {
-      const result = await base44.entities.Member.list({ sort: "full_name", limit: 200 });
+      const result = await supabaseData.entities.Member.list({ sort: "full_name", limit: 200 });
       setMembers(result.items || []);
       setState("ready");
     } catch (err) {

@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import PageTitle from "@/components/shell/PageTitle";
 import EmptyState from "@/components/shell/EmptyState";
 import NoteFolders from "@/components/notes/NoteFolders";
-import { base44 } from "@/api/base44Client";
+import { supabaseData } from "@/api/base44Client";
 import { useList } from "@/lib/useList";
 
 export const Route = createFileRoute("/_authed/notes/")({
@@ -40,10 +40,10 @@ function NotesPage() {
     };
     try {
       if (editingId) {
-        await base44.entities.Note.update(editingId, payload);
+        await supabaseData.entities.Note.update(editingId, payload);
         toast("Note updated");
       } else {
-        await base44.entities.Note.create(payload);
+        await supabaseData.entities.Note.create(payload);
         toast("Note saved");
       }
       setForm(BLANK);
@@ -65,7 +65,7 @@ function NotesPage() {
   const deleteNote = async (note) => {
     if (!window.confirm(`Delete “${note.title}”? This can’t be undone.`)) return;
     try {
-      await base44.entities.Note.delete(note.id);
+      await supabaseData.entities.Note.delete(note.id);
       toast("Note deleted");
       if (editingId === note.id) {
         setEditingId(null);

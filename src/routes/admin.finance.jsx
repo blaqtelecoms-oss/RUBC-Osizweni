@@ -6,7 +6,7 @@ import PageTitle from "@/components/shell/PageTitle";
 import EmptyState from "@/components/shell/EmptyState";
 import StatTile from "@/components/admin/StatTile";
 import Drawer from "@/components/admin/Drawer";
-import { base44 } from "@/api/base44Client";
+import { supabaseData } from "@/api/base44Client";
 import { csvDownload, fmtDate, R } from "@/lib/format";
 import { useList } from "@/lib/useList";
 
@@ -69,7 +69,7 @@ function AdminFinance() {
     }
     setBusy(true);
     try {
-      await base44.entities.Transaction.create({
+      await supabaseData.entities.Transaction.create({
         type: form.type,
         amount_cents: Math.round(amount * 100),
         currency: "ZAR",

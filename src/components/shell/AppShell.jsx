@@ -17,7 +17,6 @@ import {
   Users,
   Video,
 } from "lucide-react";
-import { base44 } from "@/api/base44Client";
 import { Backdrop } from "@/components/brand/Backdrop";
 import Logo from "@/components/brand/Logo";
 import UserAvatar from "@/components/member/UserAvatar";
@@ -100,7 +99,7 @@ function NavLink({ item, active, compact }) {
 }
 
 export default function AppShell({ children }) {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const { profile } = useMemberProfile();
   const name = displayName(profile, user);
 
@@ -131,7 +130,7 @@ export default function AppShell({ children }) {
   const mobileNav = isAdminSection ? MOBILE_ADMIN : MOBILE_MEMBER;
 
   async function signOut() {
-    await base44.auth.logout(`${window.location.origin}/portal`);
+    await logout("/portal");
     navigate({ to: "/portal" });
   }
 

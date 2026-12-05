@@ -4,7 +4,7 @@ import { NotebookPen } from "lucide-react";
 import VoiceStudio from "@/components/notes/VoiceStudio";
 import TextNoteView from "@/components/notes/TextNoteView";
 import EmptyState from "@/components/shell/EmptyState";
-import { base44 } from "@/api/base44Client";
+import { supabaseData } from "@/api/base44Client";
 
 export const Route = createFileRoute("/_authed/notes/$noteId")({
   component: NoteDetail,
@@ -17,7 +17,7 @@ function NoteDetail() {
 
   useEffect(() => {
     let alive = true;
-    base44.entities.Note.get(noteId)
+    supabaseData.entities.Note.get(noteId)
       .then((record) => {
         if (!alive) return;
         setNote(record);

@@ -5,8 +5,8 @@ import { AuthLayout } from "@/components/auth/AuthLayout";
 import { AuthError, AuthLink, SubmitButton } from "@/components/auth/parts";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { supabase } from "@/lib/supabase";
 import { safeReturnTo } from "@/lib/authReturnTo";
+import { loginWithMfa } from "@/lib/authMfaFlow";
 
 // The /login page. ?returnTo= (or the platform's ?from_url=) is where the visitor
 // goes after signing in — the login gate and the MCP consent page send people here with it.
@@ -23,17 +23,20 @@ export function LoginPage() {
     e.preventDefault();
     setError("");
     setBusy(true);
-    const { error: signInError } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-    if (signInError) {
+    try {
+      const result = await loginWithMfa(email.trim(), password);
+      if (!result) throw new Error("Unable to create a Supabase session.");
+      if (result.access_token) {
+        window.location.href = returnTo;
+      } else {
+        const url = new URL("/mfa", window.location.origin);
+        url.searchParams.set("returnTo", returnTo);
+        window.location.href = url.href;
+      }
+    } catch (signInError) {
       setError(signInError.message || "Invalid email or password");
       setBusy(false);
-      return;
     }
-    // A hard redirect: the app re-initializes with the new session.
-    window.location.href = returnTo;
   }
 
   return (

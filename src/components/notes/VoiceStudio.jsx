@@ -4,7 +4,7 @@ import { ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
 import PlayerPill from "@/components/notes/PlayerPill";
 import VoiceTimeline from "@/components/notes/VoiceTimeline";
-import { base44 } from "@/api/base44Client";
+import { supabaseData } from "@/api/base44Client";
 import { fmtClock } from "@/lib/format";
 
 // Playback only: the recording, its timeline and the player.
@@ -21,7 +21,7 @@ export default function VoiceStudio({ note }) {
   useEffect(() => {
     if (!note?.audio_uri) return undefined;
     let alive = true;
-    base44.integrations.Core.CreateFileSignedUrl({ file_uri: note.audio_uri, expires_in: 3600 })
+    supabaseData.integrations.Core.CreateFileSignedUrl({ file_uri: note.audio_uri, expires_in: 3600 })
       .then((res) => {
         if (alive) setAudioUrl(res.signed_url);
       })

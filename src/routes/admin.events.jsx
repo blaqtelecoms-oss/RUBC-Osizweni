@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import PageTitle from "@/components/shell/PageTitle";
 import EmptyState from "@/components/shell/EmptyState";
 import Drawer from "@/components/admin/Drawer";
-import { base44 } from "@/api/base44Client";
+import { supabaseData } from "@/api/base44Client";
 import { fmtDate, fmtTime } from "@/lib/format";
 
 export const Route = createFileRoute("/admin/events")({
@@ -63,7 +63,7 @@ function AdminEvents() {
   const load = async () => {
     setError(null);
     try {
-      const result = await base44.entities.Event.list({ sort: "starts_at", limit: 300 });
+      const result = await supabaseData.entities.Event.list({ sort: "starts_at", limit: 300 });
       setEvents(result.items || []);
       setState("ready");
     } catch (err) {
@@ -132,10 +132,10 @@ function AdminEvents() {
     };
     try {
       if (editingId) {
-        await base44.entities.Event.update(editingId, payload);
+        await supabaseData.entities.Event.update(editingId, payload);
         toast("Event updated", { description: "The member calendar is already in sync." });
       } else {
-        await base44.entities.Event.create(payload);
+        await supabaseData.entities.Event.create(payload);
         toast("Event added", { description: "Synced to the member app." });
       }
       setOpen(false);
@@ -150,7 +150,7 @@ function AdminEvents() {
   const remove = async (event) => {
     if (!window.confirm(`Delete “${event.title}”?`)) return;
     try {
-      await base44.entities.Event.delete(event.id);
+      await supabaseData.entities.Event.delete(event.id);
       toast("Event deleted");
       load();
     } catch {

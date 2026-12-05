@@ -5,7 +5,7 @@ import PageTitle from "@/components/shell/PageTitle";
 import EmptyState from "@/components/shell/EmptyState";
 import StatTile from "@/components/admin/StatTile";
 import GivingChart from "@/components/admin/GivingChart";
-import { base44 } from "@/api/base44Client";
+import { supabaseData } from "@/api/base44Client";
 import { fmtDate, R } from "@/lib/format";
 
 export const Route = createFileRoute("/admin/")({
@@ -21,10 +21,10 @@ function AdminDashboard() {
     setError(null);
     try {
       const [users, txns, events, media] = await Promise.all([
-      base44.entities.Member.list({ limit: 300 }),
-      base44.entities.Transaction.list({ sort: "-occurred_at", limit: 500 }),
-      base44.entities.Event.list({ sort: "starts_at", limit: 200 }),
-      base44.entities.MediaItem.list({ limit: 200 })]
+      supabaseData.entities.Member.list({ limit: 300 }),
+      supabaseData.entities.Transaction.list({ sort: "-occurred_at", limit: 500 }),
+      supabaseData.entities.Event.list({ sort: "starts_at", limit: 200 }),
+      supabaseData.entities.MediaItem.list({ limit: 200 })]
       );
       setData({
         members: users.items || [],

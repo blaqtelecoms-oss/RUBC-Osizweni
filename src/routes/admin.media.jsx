@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import PageTitle from "@/components/shell/PageTitle";
 import EmptyState from "@/components/shell/EmptyState";
 import Drawer from "@/components/admin/Drawer";
-import { base44 } from "@/api/base44Client";
+import { supabaseData } from "@/api/base44Client";
 import { youtubeId, youtubeThumb } from "@/lib/media";
 
 export const Route = createFileRoute("/admin/media")({
@@ -35,7 +35,7 @@ function AdminMedia() {
   const load = async () => {
     setError(null);
     try {
-      const result = await base44.entities.MediaItem.list({ sort: "-created_date", limit: 200 });
+      const result = await supabaseData.entities.MediaItem.list({ sort: "-created_date", limit: 200 });
       setItems(result.items || []);
       setState("ready");
     } catch (err) {
@@ -52,7 +52,7 @@ function AdminMedia() {
     if (!file) return;
     setUploading(label);
     try {
-      const { file_url } = await base44.integrations.Core.UploadPublicFile({ file });
+      const { file_url } = await supabaseData.integrations.Core.UploadPublicFile({ file });
       setForm((current) => ({ ...current, [field]: file_url }));
       toast(`${label} uploaded`);
     } catch {
@@ -80,7 +80,7 @@ function AdminMedia() {
     }
     setBusy(true);
     try {
-      await base44.entities.MediaItem.create({
+      await supabaseData.entities.MediaItem.create({
         ...form,
         title: form.title.trim(),
         thumbnail_url:
@@ -99,7 +99,7 @@ function AdminMedia() {
 
   const togglePublish = async (item) => {
     try {
-      await base44.entities.MediaItem.update(item.id, { published: !item.published });
+      await supabaseData.entities.MediaItem.update(item.id, { published: !item.published });
       toast(item.published ? "Unpublished" : "Published to Watch", { description: item.title });
       load();
     } catch {
@@ -110,7 +110,7 @@ function AdminMedia() {
   const remove = async (item) => {
     if (!window.confirm(`Delete “${item.title}”?`)) return;
     try {
-      await base44.entities.MediaItem.delete(item.id);
+      await supabaseData.entities.MediaItem.delete(item.id);
       toast("Video deleted");
       load();
     } catch {

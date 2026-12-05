@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Loader2 } from "lucide-react";
 import { MfaMethodSetup } from "@/components/auth/MfaMethodSetup";
-import { CodeField, MfaHeader, MfaNotice, RememberDevice, ResendLine, useAppInfo, useCooldown } from "@/components/auth/MfaParts";
+import { CodeField, MfaHeader, MfaNotice, ResendLine, useAppInfo, useCooldown } from "@/components/auth/MfaParts";
 import { finishSignIn, mfaSession } from "@/lib/authMfaFlow";
 
 const SMS_RESEND_SECONDS = 60;
@@ -48,7 +48,6 @@ function Verify({ session, challenge, returnTo, onDone }) {
   const methods = challenge.mfa_methods;
   const [method, setMethod] = useState(methods.includes("totp") ? "totp" : "sms");
   const [code, setCode] = useState("");
-  const [remember, setRemember] = useState(true);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
@@ -81,7 +80,7 @@ function Verify({ session, challenge, returnTo, onDone }) {
     setError(null);
     setBusy(true);
     try {
-      onDone(await session.verify(value, method, remember));
+      onDone(await session.verify(value, method));
     } catch (err) {
       setError(err);
       setCode("");
@@ -100,7 +99,6 @@ function Verify({ session, challenge, returnTo, onDone }) {
             : sending && !cooldown ? `Sending code to ${phone}…` : `Enter the code sent to ${phone}`}
         </p>
         <CodeField id="mfa-code" value={code} onChange={setCode} onComplete={verify} />
-        <RememberDevice checked={remember} onChange={setRemember} />
         <Button className="w-full h-12 font-medium" disabled={busy || code.length < 6} onClick={() => verify()}>
           {busy && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
           {busy ? "Verifying..." : "Verify"}

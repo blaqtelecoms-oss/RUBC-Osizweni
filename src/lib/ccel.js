@@ -24,13 +24,15 @@ const CACHED_ERROR =
 // CCEL answers automated requests with its "Establishing a secure connection"
 // challenge (HTTP 403) instead of the chapter: that is a block, not a bug.
 const CCEL_CHALLENGE =
-  /Establishing a secure connection|Just a moment|Enable JavaScript and cookies|blocking automated requests/i;
+  /Establishing a secure connection|Just a moment|Enable JavaScript and cookies|blocking automated requests|blocking requests for uncached sections/i;
 
 /** CCEL's bot challenge is a block, not a missing chapter: say so plainly. */
 function challengeError(status, upstream) {
   if (status !== 403 && !CCEL_CHALLENGE.test(String(upstream || ""))) return null;
   const error = new Error(
-    "CCEL is blocking automated requests for this book right now (HTTP 403), so this chapter can’t be fetched. Please try again later.",
+    /cached|section count/i.test(String(upstream || ""))
+      ? upstream
+      : "CCEL is blocking automated requests for this book right now (HTTP 403), so this chapter can’t be fetched. Please try again later.",
   );
   error.status = 403;
   return error;

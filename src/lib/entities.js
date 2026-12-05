@@ -1,7 +1,6 @@
 /**
- * A small data layer over Supabase that keeps the call sites this app already
- * has (`base44.entities.LibraryItem.filter(query, { sort, limit })`, `.list()`,
- * `.get()`, `.create()`, `.update()`, `.delete()`, `.subscribe()`).
+ * A small data layer over Supabase for the app's library, church directory,
+ * events, notes and media tables.
  *
  * Row Level Security is the authority: the browser uses the signed-in user's
  * session, so a member only sees what the policies allow.

@@ -1,13 +1,6 @@
-import { base44 } from '@/api/base44Client';
-import { getAppParams } from '@/lib/app-params';
+import { supabase } from "@/lib/supabase";
 
-const appId = () => getAppParams().appId;
-
-// The app's own MFA: sign-in challenge, enrollment and factor management, against the app's
-// /api/apps/<id>/auth/mfa routes. Credentials stay in memory, never in the URL or storage.
-
-const PKCE_KEY = () => `app-mfa-pkce:${appId()}`;
-const encode = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const MANAGEMENT_TOKEN = "supabase_mfa_management";
 
 export class MfaError extends Error {
   constructor(message, status, retryAfter) {
@@ -15,134 +8,250 @@ export class MfaError extends Error {
     this.status = status;
     this.retryAfter = retryAfter;
   }
-  // The challenge or grant is gone (expired or used up): sign in again. A 409 is either a concurrent
-  // change or the last-method guard; its message says which, so it gets no sign-in link.
+
   get mustSignInAgain() {
     return this.status === 401;
   }
 }
 
-function authPath(suffix) {
-  if (!/^[a-f0-9]{24}$/i.test(appId())) throw new Error('Invalid app ID');
-  return `/api/apps/${appId()}/auth/${suffix}`;
+function throwIfError(error) {
+  if (!error) return;
+  throw new MfaError(error.message || "Supabase authentication failed.", error.status || 400);
 }
 
-async function request(suffix, { method = 'POST', body, token, headers } = {}) {
-  const response = await fetch(authPath(suffix), {
-    method,
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const message = result.error?.message || result.detail || 'Something went wrong. Try again.';
-    throw new MfaError(message, response.status, Number(response.headers.get('Retry-After')) || null);
-  }
-  return result;
+function factorType(method) {
+  return method === "sms" ? "phone" : "totp";
 }
 
-// One MFA credential (sign-in challenge, then the management grant) and every call made with it.
-// Each success may rotate the grant and revoke older sessions, so both are swapped every time.
-export function mfaSession(challenge) {
-  let credential = challenge.mfa_session_token;
-  const call = async (suffix, body, method) => {
-    const result = await request(`mfa/${suffix}`, { method, body, token: credential });
-    if (result.mfa_management_token) credential = result.mfa_management_token;
-    if (result.access_token) base44.auth.setToken(result.access_token);
-    return result;
-  };
+function methodsFor(factors) {
+  const methods = [];
+  if (factors.some((factor) => factor.factor_type === "totp" || factor.type === "totp")) methods.push("totp");
+  if (factors.some((factor) => factor.factor_type === "phone" || factor.type === "phone")) methods.push("sms");
+  return methods;
+}
+
+function challengeFromFactors(factors, manage = false) {
+  const verified = factors.filter((factor) => factor.status === "verified");
   return {
-    // Sign-in with an enrolled method. method: 'totp' | 'sms'
-    verify: (code, method, rememberDevice) => call('verify', { code, method, remember_device: rememberDevice }),
-    sendSignInCode: () => call('resend'),
-    // Enrollment, and adding or replacing a method during management.
-    setupAuthenticator: () => call('totp/setup', {}),
-    confirmAuthenticator: (code, rememberDevice = false) => call('totp/verify', { code, remember_device: rememberDevice }),
-    sendPhoneCode: phoneNumber => call('sms/send-code', { phone_number: phoneNumber }),
-    confirmPhone: (code, rememberDevice = false) => call('sms/verify', { code, remember_device: rememberDevice }),
-    // Management only.
-    status: () => call('status', undefined, 'GET'),
-    sendProofCode: () => call('sms/send-code', { phone_number: '' }),
-    removeMethod: (method, code, proofMethod) => call('disable', { method, code, verification_method: proofMethod }),
-    forgetDevices: (code, proofMethod) => call('trusted-devices/clear', { code, method: proofMethod }),
+    next_step: verified.length ? "verify" : "enroll",
+    mfa_methods: methodsFor(verified).length ? methodsFor(verified) : ["totp", "sms"],
+    factors: verified,
+    phone_hint: verified.find((factor) => (factor.factor_type || factor.type) === "phone")?.phone || "",
+    manage,
   };
 }
 
-// Password sign-in that opens factor management instead of signing in.
+async function signedInMfaState(manage = false) {
+  const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+  throwIfError(sessionError);
+  if (!sessionData.session) return null;
+
+  const { data: assurance, error: assuranceError } =
+    await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+  throwIfError(assuranceError);
+  if (assurance.currentLevel === "aal2" || assurance.nextLevel !== "aal2") {
+    return { access_token: sessionData.session.access_token };
+  }
+
+  const { data: factorData, error: factorError } = await supabase.auth.mfa.listFactors();
+  throwIfError(factorError);
+  return challengeFromFactors(factorData.all || [], manage);
+}
+
+/** Re-authenticate with Supabase and report whether an AAL2 challenge is needed. */
+export async function loginWithMfa(email, password) {
+  const { error } = await supabase.auth.signInWithPassword({ email, password });
+  throwIfError(error);
+  return signedInMfaState(false);
+}
+
+export async function continueMfa(_result, returnTo) {
+  const destination = new URL("/mfa", window.location.origin);
+  destination.searchParams.set("returnTo", returnTo || "/");
+  window.location.assign(destination.href);
+}
+
+/** One factor-management flow backed by Supabase Auth MFA. */
+export function mfaSession(challenge = {}) {
+  let factors = challenge.factors || [];
+  let pendingFactorId = "";
+  let pendingChallengeId = "";
+  let pendingPhoneFactorId = "";
+
+  const factorFor = (method) => {
+    const type = factorType(method);
+    return factors.find((factor) => (factor.factor_type || factor.type) === type && factor.status === "verified");
+  };
+
+  const challengeFactor = async (factorId) => {
+    const { data, error } = await supabase.auth.mfa.challenge({ factorId });
+    throwIfError(error);
+    pendingFactorId = factorId;
+    pendingChallengeId = data.id;
+    return data;
+  };
+
+  const verifyFactor = async (factorId, challengeId, code) => {
+    const { data, error } = await supabase.auth.mfa.verify({ factorId, challengeId, code });
+    throwIfError(error);
+    return {
+      ...data,
+      ...(challenge.manage ? { mfa_management_token: MANAGEMENT_TOKEN } : {}),
+    };
+  };
+
+  const verifiedResult = async (factorId, code) => {
+    const challengeData = await challengeFactor(factorId);
+    return verifyFactor(factorId, challengeData.id, code);
+  };
+
+  return {
+    async verify(code, method) {
+      const factor = factorFor(method);
+      if (!factor) throw new MfaError("That verification method is not enabled.", 400);
+      if (method === "totp") return verifiedResult(factor.id, code);
+      if (pendingFactorId !== factor.id || !pendingChallengeId) {
+        await challengeFactor(factor.id);
+      }
+      return verifyFactor(factor.id, pendingChallengeId, code);
+    },
+
+    async sendSignInCode() {
+      const factor = factorFor("sms");
+      if (!factor) throw new MfaError("No phone verification method is enabled.", 400);
+      return challengeFactor(factor.id);
+    },
+
+    async setupAuthenticator() {
+      const { data, error } = await supabase.auth.mfa.enroll({
+        factorType: "totp",
+        friendlyName: "Rise-Up Bible Church",
+      });
+      throwIfError(error);
+      pendingFactorId = data.id;
+      return {
+        factor_id: data.id,
+        qr_code: data.totp.qr_code,
+        secret_formatted: data.totp.secret,
+        uri: data.totp.uri,
+      };
+    },
+
+    async confirmAuthenticator(code) {
+      if (!pendingFactorId) throw new MfaError("Start authenticator setup again.", 400);
+      return verifiedResult(pendingFactorId, code);
+    },
+
+    async sendPhoneCode(phoneNumber) {
+      if (!pendingPhoneFactorId) {
+        const { data, error } = await supabase.auth.mfa.enroll({
+          factorType: "phone",
+          friendlyName: "Rise-Up Bible Church",
+          phone: phoneNumber,
+        });
+        throwIfError(error);
+        pendingPhoneFactorId = data.id;
+      }
+      return challengeFactor(pendingPhoneFactorId);
+    },
+
+    async confirmPhone(code) {
+      if (!pendingFactorId || !pendingChallengeId) {
+        if (!pendingPhoneFactorId) throw new MfaError("Send a verification code first.", 400);
+        await challengeFactor(pendingPhoneFactorId);
+      }
+      return verifyFactor(pendingFactorId, pendingChallengeId, code);
+    },
+
+    async status() {
+      const { data, error } = await supabase.auth.mfa.listFactors();
+      throwIfError(error);
+      factors = data.all || [];
+      const verified = factors.filter((factor) => factor.status === "verified");
+      const phone = verified.find((factor) => (factor.factor_type || factor.type) === "phone");
+      return { methods: methodsFor(verified), phone_hint: phone?.phone || "" };
+    },
+
+    async sendProofCode() {
+      const factor = factorFor("sms");
+      if (!factor) return { ok: true };
+      return challengeFactor(factor.id);
+    },
+
+    async removeMethod(method, code) {
+      const factor = factorFor(method);
+      if (!factor) throw new MfaError("That verification method is not enabled.", 400);
+      if (pendingFactorId !== factor.id || !pendingChallengeId) {
+        await challengeFactor(factor.id);
+      }
+      await verifyFactor(factor.id, pendingChallengeId, code);
+      const { error } = await supabase.auth.mfa.unenroll({ factorId: factor.id });
+      throwIfError(error);
+      factors = factors.filter((candidate) => candidate.id !== factor.id);
+      return { ok: true };
+    },
+
+    forgetDevices: async () => ({ ok: true }),
+  };
+}
+
+/** The Supabase client stores the PKCE callback session; resume any required AAL2 step. */
+export async function resumeMfa() {
+  const manage = new URLSearchParams(window.location.search).get("manage") === "1";
+  const state = await signedInMfaState(manage);
+  if (!manage || !state?.access_token) return state;
+
+  const { data, error } = await supabase.auth.mfa.listFactors();
+  throwIfError(error);
+  return { ...challengeFromFactors(data.all || [], true), alreadyVerified: true };
+}
+
 export function signInToManageMfa(email, password) {
-  return request('login', { body: { email, password }, headers: { 'X-App-Mfa-Action': 'manage' } });
-}
-
-let resumed;
-
-// Picks up the challenge a social or SSO sign-in sends back to /mfa?mfa_code=…
-export function resumeMfa() {
-  // The code works once, so a second call (e.g. React StrictMode) reuses the first exchange.
-  resumed ||= (async () => {
-    const params = new URLSearchParams(window.location.search);
-    const code = params.get('mfa_code');
-    if (!code) return null;
-    const verifier = sessionStorage.getItem(PKCE_KEY());
-    sessionStorage.removeItem(PKCE_KEY());
-    params.delete('mfa_code');
-    const rest = params.toString();
-    window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`);
-    const result = await request('mfa/exchange', { body: { code, code_verifier: verifier } });
-    if (result.access_token) base44.auth.setToken(result.access_token);
-    return result;
+  return (async () => {
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    throwIfError(error);
+    const state = await signedInMfaState(true);
+    if (state?.access_token) {
+      const { data: factors, error: factorError } = await supabase.auth.mfa.listFactors();
+      throwIfError(factorError);
+      if ((factors.all || []).some((factor) => factor.status === "verified")) {
+        return { ...challengeFromFactors(factors.all, true), alreadyVerified: true };
+      }
+      return challengeFromFactors(factors.all || [], true);
+    }
+    return state;
   })();
-  return resumed;
 }
 
-const isInAppBrowser = () => /LinkedIn|Twitter/i.test(navigator.userAgent);
-
-// The app's sign-in settings: auth_config holds mfa_policy and the enabled sign-in methods.
 export async function loadSignInOptions() {
-  const response = await fetch(`/api/apps/public/login-info/by-id/${appId()}`);
-  if (!response.ok) throw new Error('Unable to load sign-in options');
-  return response.json();
+  return {
+    name: "Rise-Up Bible Church",
+    auth_config: {
+      enable_username_password: true,
+      enable_google_login: true,
+      enable_microsoft_login: false,
+      enable_facebook_login: false,
+      enable_apple_login: false,
+      enable_sso_login: false,
+      use_workspace_sso: false,
+    },
+  };
 }
 
-// provider: 'google' | 'microsoft' | 'facebook' | 'apple' | 'sso'. With manage, the sign-in opens
-// factor management. Returns to this app's /mfa page when MFA is needed.
 export async function signInWithProvider(provider, returnTo, { manage = false } = {}) {
-  const info = await loadSignInOptions();
-  // Enterprise SSO sign-in is exempt from Base44 MFA; only managing factors asks for it.
-  if (!manage && (info.auth_config?.mfa_policy !== 'required' || provider === 'sso')) {
-    return base44.auth.loginWithProvider(provider, returnTo);
-  }
-  if (isInAppBrowser()) {
-    // In-app browsers hand sign-in to the system browser through the platform's MFA page.
-    const url = new URL('/auth/mfa', window.location.origin);
-    url.search = new URLSearchParams({ app_id: appId(), oauth_start: provider, from_url: returnTo, ...(manage ? { security: '1' } : {}) });
-    window.location.assign(url.href);
-    return;
-  }
-  const verifier = encode(crypto.getRandomValues(new Uint8Array(32)));
-  const challenge = encode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
-  sessionStorage.setItem(PKCE_KEY(), verifier);
-  const workspaceSso = provider === 'sso' && info.auth_config?.use_workspace_sso && info.organization_id;
-  const path = provider === 'sso'
-    ? (workspaceSso ? `/api/apps/${info.organization_id}/${appId()}/auth/sso/login` : `/api/apps/${appId()}/auth/sso/login`)
-    : `/api/apps/auth${provider === 'google' ? '' : `/${provider}`}/login`;
-  const url = new URL(path, window.location.origin);
-  url.search = new URLSearchParams({
-    from_url: new URL(returnTo, window.location.origin).href,
-    ...(workspaceSso ? {} : { app_id: appId() }),
-    ...(manage ? { app_mfa_action: 'manage' } : {}),
-    app_mfa_code_challenge: challenge,
-    app_mfa_return: '/mfa',
+  if (provider === "sso") throw new Error("Enterprise SSO is not configured in Supabase.");
+  const providers = { microsoft: "azure" };
+  const redirectTo = new URL("/mfa", window.location.origin);
+  redirectTo.searchParams.set("returnTo", returnTo || "/");
+  if (manage) redirectTo.searchParams.set("manage", "1");
+
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: providers[provider] || provider,
+    options: { redirectTo: redirectTo.href },
   });
-  window.location.assign(url.href);
+  throwIfError(error);
 }
 
-// After MFA: a popup sign-in hands the session to the window that opened it; otherwise go on.
-export function finishSignIn(accessToken, returnTo) {
-  if (new URLSearchParams(window.location.search).get('popup') === '1' && window.opener) {
-    window.opener.postMessage({ access_token: accessToken }, window.location.origin);
-    window.close();
-    return;
-  }
-  window.location.href = returnTo;
+export function finishSignIn(_accessToken, returnTo) {
+  window.location.href = returnTo || "/";
 }

@@ -5,10 +5,11 @@ import { toast } from "sonner";
 import PageTitle from "@/components/shell/PageTitle";
 import ProfileForm from "@/components/member/ProfileForm";
 import { Image } from "@/components/ui/image";
-import { base44 } from "@/api/base44Client";
 import { useAuth } from "@/lib/AuthContext";
 import { displayName, servingRoleLabel, useMemberProfile } from "@/lib/memberProfile";
 import { fmtDate, initials } from "@/lib/format";
+import { supabase } from "@/lib/supabase";
+import { uploadFile, signedUrl } from "@/lib/storage";
 
 export const Route = createFileRoute("/_authed/profile")({
   head: () => ({ meta: [{ title: "Profile & settings — Rise-Up Bible Church" }] }),
@@ -16,7 +17,7 @@ export const Route = createFileRoute("/_authed/profile")({
 });
 
 function ProfilePage() {
-  const { user, refresh } = useAuth();
+  const { user, refresh, logout } = useAuth();
   const { profile, loading } = useMemberProfile();
   const [voices, setVoices] = useState([]);
   const [uploading, setUploading] = useState(false);
@@ -37,7 +38,7 @@ function ProfilePage() {
       return undefined;
     }
     let active = true;
-    base44.integrations.Core.CreateFileSignedUrl({ file_uri: uri, expires_in: 3600 }).
+    signedUrl(supabase, uri, 3600).
     then(({ signed_url }) => active && setPhotoUrl(signed_url)).
     catch(() => active && setPhotoUrl(""));
     return () => {
@@ -57,7 +58,11 @@ function ProfilePage() {
 
   const updateSettings = async (patch) => {
     try {
-      await base44.auth.updateMe({ settings: { ...settings, ...patch } });
+      const { error } = await supabase
+        .from("profiles")
+        .update({ settings: { ...settings, ...patch } })
+        .eq("id", user.id);
+      if (error) throw error;
       await refresh();
       toast("Settings saved");
     } catch {
@@ -73,8 +78,9 @@ function ProfilePage() {
     }
     setUploading(true);
     try {
-      const { file_uri } = await base44.integrations.Core.UploadPrivateFile({ file });
-      await base44.auth.updateMe({ avatar_url: file_uri });
+      const { file_uri } = await uploadFile(supabase, file, "private");
+      const { error } = await supabase.from("profiles").update({ avatar_url: file_uri }).eq("id", user.id);
+      if (error) throw error;
       await refresh();
       toast("Photo updated");
     } catch {
@@ -86,11 +92,16 @@ function ProfilePage() {
 
   const sendPasswordReset = async () => {
     try {
-      await base44.auth.resetPasswordRequest(user.email);
+      const { error } = await supabase.auth.resetPasswordForEmail(user.email, {
+        redirectTo: `${window.location.origin}/reset-password`,
+      });
+      if (error) throw error;
     } catch {
-
-      // the API never reveals whether the address exists
-    }toast("Password reset email sent", { description: `Check ${user.email}.` });};
+      toast("Couldn’t send the password reset email. Try again later.");
+      return;
+    }
+    toast("Password reset email sent", { description: `Check ${user.email}.` });
+  };
 
   return (
     <div>
@@ -228,7 +239,7 @@ function ProfilePage() {
             </Link>
             <button
               type="button"
-              onClick={() => base44.auth.logout(`${window.location.origin}/portal`)}
+              onClick={() => logout("/portal")}
               className="pill-btn w-full">
               
               <LogOut className="h-4 w-4" aria-hidden="true" /> Sign out

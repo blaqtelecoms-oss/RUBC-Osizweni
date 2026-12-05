@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { base44 } from "@/api/base44Client";
+import { supabaseData } from "@/api/base44Client";
 import { Image } from "@/components/ui/image";
 import { initials } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -20,7 +20,7 @@ export default function UserAvatar({ user, className = "", textClassName = "" })
       return undefined;
     }
     let active = true;
-    base44.integrations.Core.CreateFileSignedUrl({ file_uri: uri, expires_in: 3600 })
+    supabaseData.integrations.Core.CreateFileSignedUrl({ file_uri: uri, expires_in: 3600 })
       .then(({ signed_url }) => active && setUrl(signed_url))
       .catch(() => active && setUrl(""));
     return () => {

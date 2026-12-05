@@ -1,7 +1,7 @@
 /**
  * The app's user shape, shared by the browser session (AuthContext) and the
- * server middleware. `role` mirrors Base44's "admin" | "user"; the church role
- * itself is `member_role`.
+ * server middleware. `role` is used for application permission checks; the
+ * church role itself is `member_role`.
  */
 export function toAppUser(authUser, profile) {
   if (!authUser) return null;

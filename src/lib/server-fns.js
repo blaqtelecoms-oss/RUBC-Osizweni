@@ -27,9 +27,26 @@ function assertAdmin(context) {
   }
 }
 
-// Sandbox giving adapter: records the gift in Finance and emails a receipt.
-// Replace this handler with a live South African provider (PayFast / Ozow) later —
-// the app only depends on { ok, id, amountCents, fund } coming back.
+function serviceClient(context) {
+  const service = context.getSupabase().service;
+  if (!service) throw new Error("Set SUPABASE_SERVICE_ROLE_KEY for this server operation.");
+  return service;
+}
+
+async function findMemberByUserOrEmail(service, user) {
+  const byUser = await service.from("members").select("*").eq("user_id", user.id).limit(1).maybeSingle();
+  if (byUser.error) throw byUser.error;
+  if (byUser.data) return byUser.data;
+
+  const email = String(user.email || "").toLowerCase();
+  if (!email) return null;
+  const byEmail = await service.from("members").select("*").eq("email", email).limit(1).maybeSingle();
+  if (byEmail.error) throw byEmail.error;
+  return byEmail.data;
+}
+
+// Records a gift in Supabase Finance. Payment processing and receipts are not
+// configured here, so this endpoint does not claim that a charge was collected.
 export const recordDonation = createServerFn({ method: "POST" })
   .middleware([requireUser])
   .validator(
@@ -41,11 +58,11 @@ export const recordDonation = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data, context }) => {
-    const service = context.getBase44().asServiceRole;
+    const service = serviceClient(context);
     const donatedAt = new Date().toISOString();
     const donorName = context.user.full_name || context.user.email;
 
-    const txn = await service.entities.Transaction.create({
+    const { data: txn, error } = await service.from("transactions").insert({
       type: "income",
       amount_cents: data.amountCents,
       currency: "ZAR",
@@ -57,18 +74,8 @@ export const recordDonation = createServerFn({ method: "POST" })
       occurred_at: donatedAt,
       donor_name: donorName,
       donor_email: context.user.email,
-    });
-
-    // A receipt failure must not lose the gift that is already recorded.
-    try {
-      await service.integrations.Core.SendEmail({
-        to: context.user.email,
-        subject: "Thank you for your gift — Rise-Up Bible Church",
-        body: `Dear ${donorName},\n\nThank you for giving R${(data.amountCents / 100).toLocaleString("en-ZA")} to the ${data.fund} fund.\n\nReference: ${txn.id}\nMethod: ${data.method}\nDate: ${new Date(donatedAt).toUTCString()}\n\n“Every man according as he purposeth in his heart, so let him give.” — 2 Corinthians 9:7\n\nRise-Up Bible Church`,
-      });
-    } catch {
-      // receipt is best effort
-    }
+    }).select("id").single();
+    if (error) throw error;
 
     return { ok: true, id: txn.id, amountCents: data.amountCents, fund: data.fund };
   });
@@ -76,12 +83,16 @@ export const recordDonation = createServerFn({ method: "POST" })
 export const getMyGiving = createServerFn({ method: "GET" })
   .middleware([requireUser])
   .handler(async ({ context }) => {
-    const service = context.getBase44().asServiceRole;
-    const page = await service.entities.Transaction.filter(
-      { donor_email: context.user.email, source: "app" },
-      { sort: "-occurred_at", limit: 100 },
-    );
-    return (page.items || []).map((t) => ({
+    const service = serviceClient(context);
+    const { data, error } = await service
+      .from("transactions")
+      .select("id,amount_cents,fund,method,occurred_at,status")
+      .eq("donor_email", context.user.email)
+      .eq("source", "app")
+      .order("occurred_at", { ascending: false })
+      .limit(100);
+    if (error) throw error;
+    return (data || []).map((t) => ({
       id: t.id,
       amount_cents: t.amount_cents,
       fund: t.fund,
@@ -95,7 +106,7 @@ export const getMyGiving = createServerFn({ method: "GET" })
 export const syncMyProfile = createServerFn({ method: "POST" })
   .middleware([requireUser])
   .handler(async ({ context }) => {
-    const service = context.getBase44().asServiceRole;
+    const service = serviceClient(context);
     const email = String(context.user.email || "").toLowerCase();
     // The member's own name (and everything else they enter) lives on the directory
     // record — the app user's full_name can't be edited — so never overwrite it here.
@@ -105,23 +116,23 @@ export const syncMyProfile = createServerFn({ method: "POST" })
       avatar_url: context.user.avatar_url || "",
     };
 
-    const byUser = await service.entities.Member.filter({ user_id: context.user.id }, { limit: 1 });
-    const existing = (byUser.items || [])[0] ||
-      (await service.entities.Member.filter({ email }, { limit: 1 })).items?.[0];
+    const existing = await findMemberByUserOrEmail(service, context.user);
 
     if (existing) {
       const patch = existing.full_name ? payload : { ...payload, full_name: context.user.full_name || "" };
-      await service.entities.Member.update(existing.id, patch);
+      const { error } = await service.from("members").update(patch).eq("id", existing.id);
+      if (error) throw error;
       return { ok: true, id: existing.id };
     }
 
-    const created = await service.entities.Member.create({
+    const { data: created, error } = await service.from("members").insert({
       ...payload,
       full_name: context.user.full_name || "",
       member_role: context.user.role === "admin" ? "admin" : "member",
       status: "active",
       joined_at: new Date().toISOString(),
-    });
+    }).select("id").single();
+    if (error) throw error;
     return { ok: true, id: created.id };
   });
 
@@ -135,26 +146,35 @@ export const inviteMember = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     assertAdmin(context);
-    const client = context.getBase44();
+    const { service } = context.getSupabase();
+    if (!service) throw new Error("Set SUPABASE_SERVICE_ROLE_KEY to send member invitations.");
     const email = data.email.trim().toLowerCase();
-    await client.users.inviteUser(email, "user");
+    const { data: invitation, error: inviteError } = await service.auth.admin.inviteUserByEmail(email);
+    if (inviteError) throw inviteError;
 
-    const service = client.asServiceRole;
-    const page = await service.entities.Member.filter({ email }, { limit: 1 });
-    const existing = (page.items || [])[0];
+    const { data: existing, error: lookupError } = await service
+      .from("members")
+      .select("id")
+      .eq("email", email)
+      .limit(1)
+      .maybeSingle();
+    if (lookupError) throw lookupError;
     if (existing) {
-      await service.entities.Member.update(existing.id, {
+      const { error } = await service.from("members").update({
         member_role: data.memberRole,
         status: "active",
-      });
+      }).eq("id", existing.id);
+      if (error) throw error;
     } else {
-      await service.entities.Member.create({
+      const { error } = await service.from("members").insert({
+        ...(invitation?.user?.id ? { user_id: invitation.user.id } : {}),
         email,
         full_name: "",
         member_role: data.memberRole,
         status: "active",
         joined_at: new Date().toISOString(),
       });
+      if (error) throw error;
     }
     return { ok: true };
   });
@@ -174,8 +194,15 @@ export const updateMember = createServerFn({ method: "POST" })
     if (data.memberRole) patch.member_role = data.memberRole;
     if (data.status) patch.status = data.status;
     if (!Object.keys(patch).length) return { ok: true };
-    const service = context.getBase44().asServiceRole;
-    await service.entities.Member.update(data.memberId, patch);
+    const service = serviceClient(context);
+    const { data: updated, error } = await service
+      .from("members")
+      .update(patch)
+      .eq("id", data.memberId)
+      .select("id")
+      .maybeSingle();
+    if (error) throw error;
+    if (!updated) throw Object.assign(new Error("Member not found."), { status: 404 });
     return { ok: true };
   });
 
@@ -183,13 +210,7 @@ export const updateMember = createServerFn({ method: "POST" })
 export const getMyProfile = createServerFn({ method: "GET" })
   .middleware([requireUser])
   .handler(async ({ context }) => {
-    const service = context.getBase44().asServiceRole;
-    const email = String(context.user.email || "").toLowerCase();
-    const byUser = await service.entities.Member.filter({ user_id: context.user.id }, { limit: 1 });
-    const mine = (byUser.items || [])[0];
-    if (mine) return mine;
-    const byEmail = await service.entities.Member.filter({ email }, { limit: 1 });
-    return (byEmail.items || [])[0] || null;
+    return findMemberByUserOrEmail(serviceClient(context), context.user);
   });
 
 export const saveMyProfile = createServerFn({ method: "POST" })
@@ -208,7 +229,7 @@ export const saveMyProfile = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data, context }) => {
-    const service = context.getBase44().asServiceRole;
+    const service = serviceClient(context);
     const email = String(context.user.email || "").toLowerCase();
     const patch = {
       first_name: data.first_name,
@@ -224,20 +245,27 @@ export const saveMyProfile = createServerFn({ method: "POST" })
       onboarding_complete: true,
     };
 
-    const byUser = await service.entities.Member.filter({ user_id: context.user.id }, { limit: 1 });
-    const existing = (byUser.items || [])[0] ||
-      (await service.entities.Member.filter({ email }, { limit: 1 })).items?.[0];
+    const existing = await findMemberByUserOrEmail(service, context.user);
 
     if (existing) {
-      return service.entities.Member.update(existing.id, { ...patch, user_id: context.user.id, email });
+      const { data, error } = await service
+        .from("members")
+        .update({ ...patch, user_id: context.user.id, email })
+        .eq("id", existing.id)
+        .select("*")
+        .single();
+      if (error) throw error;
+      return data;
     }
 
-    return service.entities.Member.create({
+    const { data: savedMember, error } = await service.from("members").insert({
       ...patch,
       user_id: context.user.id,
       email,
       member_role: context.user.role === "admin" ? "admin" : "member",
       status: "active",
       joined_at: new Date().toISOString(),
-    });
+    }).select("*").single();
+    if (error) throw error;
+    return savedMember;
   });

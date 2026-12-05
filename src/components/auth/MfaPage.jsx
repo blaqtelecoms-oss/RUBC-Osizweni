@@ -7,7 +7,13 @@ import { GoogleIcon } from "@/components/auth/GoogleIcon";
 import { MfaFlow } from "@/components/auth/MfaFlow";
 import { MfaManage } from "@/components/auth/MfaManage";
 import { MfaHeader, MfaNotice, MfaScreen, useAppInfo } from "@/components/auth/MfaParts";
-import { finishSignIn, resumeMfa, signInToManageMfa, signInWithProvider } from "@/lib/authMfaFlow";
+import {
+  finishSignIn,
+  mfaSession,
+  resumeMfa,
+  signInToManageMfa,
+  signInWithProvider,
+} from "@/lib/authMfaFlow";
 import { safeReturnTo } from "@/lib/authReturnTo";
 
 const PROVIDERS = [
@@ -17,8 +23,7 @@ const PROVIDERS = [
   { id: "apple", flag: "enable_apple_login", name: "Apple" },
 ];
 
-// The /mfa page: finishes a Google, Microsoft, Facebook, Apple or SSO sign-in that needs a second step
-// (?mfa_code=…), and opened directly it is the two-factor authentication settings page.
+// The /mfa page completes a Supabase OAuth callback or manages Supabase MFA factors.
 export function MfaPage() {
   const returnTo = safeReturnTo();
   const [challenge, setChallenge] = useState(null);
@@ -29,7 +34,12 @@ export function MfaPage() {
   useEffect(() => {
     resumeMfa()
       .then((result) => {
-        // A remembered device signs in straight away; otherwise continue the second step here.
+        // Supabase's active session determines whether this is a sign-in or factor-management flow.
+        if (result?.alreadyVerified) {
+          setManaging(mfaSession(result));
+          setResuming(false);
+          return;
+        }
         if (result?.access_token) return finishSignIn(result.access_token, returnTo);
         if (result) setChallenge(result);
         setResuming(false);
@@ -48,7 +58,14 @@ export function MfaPage() {
     <MfaScreen>
       {managing ? <MfaManage session={managing} returnTo={returnTo} />
         : challenge ? <MfaFlow challenge={challenge} returnTo={returnTo} onManage={setManaging} />
-        : <ConfirmIdentity returnTo={returnTo} onChallenge={setChallenge} initialError={error} />}
+        : <ConfirmIdentity
+            returnTo={returnTo}
+            onChallenge={(value) => {
+              if (value?.alreadyVerified) setManaging(mfaSession(value));
+              else setChallenge(value);
+            }}
+            initialError={error}
+          />}
     </MfaScreen>
   );
 }

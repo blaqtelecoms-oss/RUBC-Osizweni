@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { base44 } from "@/api/base44Client";
+import { supabaseData } from "@/api/base44Client";
 
 // Loads one page of an entity list, with loading/error state and optional live updates.
 export function useList(entityName, query = {}, options = {}) {
@@ -13,7 +13,7 @@ export function useList(entityName, query = {}, options = {}) {
     setLoading(true);
     setError(null);
     try {
-      const page = await base44.entities[entityName].filter(JSON.parse(key), { sort, limit });
+      const page = await supabaseData.entities[entityName].filter(JSON.parse(key), { sort, limit });
       setItems(page.items || []);
     } catch (err) {
       setError(err?.message || "Could not load this list.");
@@ -28,7 +28,7 @@ export function useList(entityName, query = {}, options = {}) {
 
   useEffect(() => {
     if (!realtime) return undefined;
-    return base44.entities[entityName].subscribe(() => load());
+    return supabaseData.entities[entityName].subscribe(() => load());
   }, [entityName, realtime, load]);
 
   return { items, loading, error, reload: load, setItems };

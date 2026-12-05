@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { base44 } from "@/api/base44Client";
+import { supabaseData } from "@/api/base44Client";
 
 export const MAX_RECORDING_SECONDS = 600;
 
@@ -37,8 +37,8 @@ export function useVoiceRecorder({ onSaved, title = "Voice note" } = {}) {
     try {
       const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
       const file = new File([blob], `voice-note-${Date.now()}.${ext}`, { type });
-      const { file_uri } = await base44.integrations.Core.UploadPrivateFile({ file });
-      const created = await base44.entities.Note.create({
+      const { file_uri } = await supabaseData.integrations.Core.UploadPrivateFile({ file });
+      const created = await supabaseData.entities.Note.create({
         title,
         type: "voice",
         audio_uri: file_uri,

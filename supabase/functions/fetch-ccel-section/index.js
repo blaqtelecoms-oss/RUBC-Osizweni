@@ -16,10 +16,22 @@
 //
 // The function walks those in order, so a member never lands on a blank page.
 //
-// Deployed with verify_jwt = false: the upstream content is public, and the
-// function only ever talks to www.ccel.org.
+// Deployed with verify_jwt = false: the upstream content is public. The function
+// reads and writes its section cache in Supabase and fetches public text from CCEL.
 
-const ALLOWED_HOST = "www.ccel.org";
+const DEFAULT_CCEL_BASE_URL = "https://www.ccel.org";
+const configuredCcelBase = new URL(Deno.env.get("CCEL_BASE_URL") || DEFAULT_CCEL_BASE_URL);
+if (
+  configuredCcelBase.protocol !== "https:" ||
+  configuredCcelBase.username ||
+  configuredCcelBase.password ||
+  configuredCcelBase.pathname !== "/" ||
+  configuredCcelBase.search ||
+  configuredCcelBase.hash
+) {
+  throw new Error("CCEL_BASE_URL must be an HTTPS origin for CCEL or an authorized mirror.");
+}
+const CCEL_BASE_URL = configuredCcelBase.origin;
 const SLUG = /^(?!.*\.\.)[A-Za-z0-9._-]{1,120}$/;
 const MAX_BYTES = 24 * 1024 * 1024;
 const THIN_TEXT = 400;
@@ -29,13 +41,9 @@ const MAX_FRAGMENT = 400 * 1024;
 // Whole-Bible sets (Matthew Henry's volumes, Schaff) are ~10 MB: too slow to pull
 // per page, so those keep their section list instead.
 const MAX_XML_BYTES = 4 * 1024 * 1024;
-// CCEL blocks obvious bots, so the function identifies itself as a normal
-// browser: the same headers a member's own browser would send.
-const USER_AGENT =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 const REQUEST_HEADERS = {
-  "user-agent": USER_AGENT,
-  accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  "user-agent": "RiseUpBibleChurchLibrary/1.0 (+https://rubcosizweni.com)",
+  accept: "text/html,application/xhtml+xml,application/xml,text/plain;q=0.9,*/*;q=0.8",
   "accept-language": "en-US,en;q=0.9",
 };
 // How much of a failed upstream body to quote back in the 502 message.
@@ -53,6 +61,10 @@ const ERROR_PAGE =
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") || "").replace(/\/+$/, "");
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 const REST = `${SUPABASE_URL}/rest/v1`;
+
+function ccelUrl(path) {
+  return new URL(path, `${CCEL_BASE_URL}/`).toString();
+}
 
 function restHeaders(extra = {}) {
   return { apikey: SERVICE_KEY, authorization: `Bearer ${SERVICE_KEY}`, ...extra };
@@ -76,6 +88,7 @@ async function findBook(author, work, section) {
       id: row.id,
       index: Number(meta?.order) || 0,
       title: meta?.title || section,
+      totalSections: contents.length,
     };
   } catch {
     return null;
@@ -95,6 +108,27 @@ async function storedSection(bookId, section) {
     return (Array.isArray(rows) && rows[0]?.html_content) || "";
   } catch {
     return "";
+  }
+}
+
+/** The number of sections already saved for a work, when PostgREST can report it. */
+async function storedSectionCount(bookId) {
+  if (!bookId) return null;
+  try {
+    const query = `${REST}/ccel_book_sections?select=id&book_id=eq.${encodeURIComponent(bookId)}`;
+    const response = await fetch(query, {
+      method: "HEAD",
+      headers: restHeaders({
+        prefer: "count=exact",
+        "range-unit": "items",
+        range: "0-0",
+      }),
+    });
+    if (!response.ok) return null;
+    const total = response.headers.get("content-range")?.split("/").pop();
+    return total && total !== "*" && Number.isFinite(Number(total)) ? Number(total) : null;
+  } catch {
+    return null;
   }
 }
 
@@ -265,9 +299,12 @@ async function fromWorkXml(author, work, section, attempts) {
   const parts = String(section).split(".");
   const version = parts[0];
   const rest = parts.slice(1);
-  const candidates = [`https://${ALLOWED_HOST}/ccel/${author}/${work}.xml`];
+  const candidates = [
+    ccelUrl(`/ccel/${author}/${work}/files/${work}.xml`),
+    ccelUrl(`/ccel/${author}/${work}.xml`),
+  ];
   if (version && version !== work) {
-    candidates.push(`https://${ALLOWED_HOST}/ccel/s/${author}/${version}.xml`);
+    candidates.push(ccelUrl(`/ccel/s/${author}/${version}.xml`));
   }
 
   for (const url of candidates) {
@@ -297,7 +334,7 @@ async function fromWorkXml(author, work, section, attempts) {
  */
 async function readSection(author, work, section) {
   const attempts = [];
-  const base = `https://${ALLOWED_HOST}/ccel/${author}/${work}/${section}.html`;
+  const base = ccelUrl(`/ccel/${author}/${work}/${section}.html`);
 
   const fragment = await fetchText(`${base}?html=true`, attempts);
   if (fragment && !NO_READER.test(fragment) && !ERROR_PAGE.test(fragment)) {
@@ -371,13 +408,29 @@ Deno.serve(async (req) => {
   const { html, attempts } = await readSection(author, work, section);
   if (html) {
     await storeSection(book, section, html);
-    return json({ html, source: `https://${ALLOWED_HOST}/ccel/${author}/${work}/${section}.html` });
+    return json({ html, source: ccelUrl(`/ccel/${author}/${work}/${section}.html`) });
   }
+
+  const blocked = attempts.some((attempt) => attempt.status === 403);
+  const cachedCount = blocked ? await storedSectionCount(book?.id) : null;
+  const totalSections = book?.totalSections || null;
+  const cacheStatus =
+    cachedCount === null
+      ? "The number of cached sections could not be checked."
+      : totalSections
+        ? `${cachedCount} of ${totalSections} sections for this work are cached.`
+        : `${cachedCount} section(s) for this work are cached.`;
+  const error = blocked
+    ? `CCEL is currently blocking requests for uncached sections (HTTP 403). ${cacheStatus} ` +
+      (cachedCount > 0
+        ? "Try another section that may already be cached, or try again later."
+        : "No section text is available from the cache yet; please try again later.")
+    : `CCEL returned no readable text for this section (reader page, full page and source all failed). Upstream: ${describeAttempts(attempts)}`;
 
   return json(
     {
-      error:
-        `CCEL returned no readable text for this section (reader page, full page and source all failed). Upstream: ${describeAttempts(attempts)}`,
+      error,
+      ...(blocked ? { cache: { cached: cachedCount, total: totalSections } } : {}),
       upstream: attempts.map((attempt) => ({
         url: attempt.url,
         status: attempt.status,
