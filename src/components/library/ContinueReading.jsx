@@ -4,17 +4,11 @@ import { ArrowRight, Bookmark } from "lucide-react";
 import BookCover from "@/components/library/BookCover";
 import { supabase } from "@/lib/supabase";
 import { listReadingProgress } from "@/lib/readingProgress";
-import { fetchCatalog } from "@/lib/gutendex";
+import { bookLink, sectionAt } from "@/lib/ccel";
 
 export function readerLink(row) {
-  if (row.source === "church") {
-    return { to: "/library/$itemId", params: { itemId: row.book_id } };
-  }
-  return {
-    to: "/library/classic/$bookId",
-    params: { bookId: row.book_id },
-    search: { page: row.current_page || 1 },
-  };
+  if (!row?.book) return { to: "/library" };
+  return bookLink(row.book, row);
 }
 
 function ProgressBar({ percent, className = "" }) {
@@ -44,7 +38,12 @@ export function ContinueReadingBanner() {
     listReadingProgress(supabase)
       .then((all) => {
         if (!alive) return;
-        setRows(all.filter((row) => row.progress_percent > 0 && row.progress_percent < 100));
+        setRows(
+          all.filter(
+            (row) =>
+              row.book && row.progress_percent > 0 && row.progress_percent < 100,
+          ),
+        );
       })
       .catch(() => {})
       .finally(() => alive && setLoading(false));
@@ -72,40 +71,47 @@ export function ContinueReadingBanner() {
         <span className="text-[10px] text-mu">{rows.length} in progress</span>
       </div>
       <div className="no-scrollbar -mx-[18px] flex gap-3 overflow-x-auto px-[18px] md:mx-0 md:px-0">
-        {rows.map((row) => (
-          <div
-            key={row.id}
-            className="flex w-[268px] flex-none items-center gap-3 rounded-[18px] border border-[var(--line)] bg-[#faf7f2] p-3"
-          >
-            <BookCover src={row.cover_url} title={row.title} className="h-[62px] w-[44px] flex-none" />
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-serifd text-[14px] leading-tight text-[#1c1917]">
-                {row.title}
-              </p>
-              <p className="mt-0.5 truncate text-[10.5px] text-[#7c7166]">{row.author}</p>
-              <div className="mt-2 flex items-center gap-2">
-                <ProgressBar percent={row.progress_percent} className="flex-1" />
-                <span className="flex-none text-[9.5px] font-semibold text-[#7c7166]">
-                  {row.progress_percent}%
-                </span>
-              </div>
-            </div>
-            <Link
-              to={readerLink(row).to}
-              params={readerLink(row).params}
-              search={readerLink(row).search}
-              className="flex-none rounded-full bg-[#1c1917] px-3 py-2 text-[9.5px] font-semibold uppercase tracking-[0.12em] text-[#faf7f2] no-underline transition-colors hover:bg-[#33302c]"
+        {rows.map((row) => {
+          const section = sectionAt(row.book, row.current_section_index);
+          return (
+            <div
+              key={row.id}
+              className="flex w-[286px] flex-none items-center gap-3 rounded-[18px] border border-[var(--line)] bg-[#faf7f2] p-3"
             >
-              Resume
-            </Link>
-          </div>
-        ))}
+              <BookCover
+                src={row.book.cover_url}
+                title={row.book.title}
+                className="h-[62px] w-[44px] flex-none"
+              />
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-serifd text-[14px] leading-tight text-[#1c1917]">
+                  {row.book.title}
+                </p>
+                <p className="mt-0.5 truncate text-[10.5px] text-[#7c7166]">
+                  {section?.title || row.book.author}
+                </p>
+                <div className="mt-2 flex items-center gap-2">
+                  <ProgressBar percent={row.progress_percent} className="flex-1" />
+                  <span className="flex-none text-[9.5px] font-semibold text-[#7c7166]">
+                    {row.progress_percent}%
+                  </span>
+                </div>
+              </div>
+              <Link
+                {...readerLink(row)}
+                className="flex-none rounded-full bg-[#1c1917] px-3 py-2 text-[9.5px] font-semibold uppercase tracking-[0.12em] text-[#faf7f2] no-underline transition-colors hover:bg-[#33302c]"
+              >
+                Resume
+              </Link>
+            </div>
+          );
+        })}
       </div>
     </section>
   );
 }
 
-/** The Library card on Home: the most recently read book, with its progress. */
+/** The Library card on Home: the most recently read book, or a featured classic. */
 export function HomeContinueReading() {
   const [row, setRow] = useState(null);
   const [fallback, setFallback] = useState(null);
@@ -119,7 +125,7 @@ export function HomeContinueReading() {
       try {
         const { data } = await supabase
           .from("book_reading_progress")
-          .select("*")
+          .select("*, book:ccel_library_books(*)")
           .order("updated_at", { ascending: false })
           .limit(1)
           .maybeSingle();
@@ -128,48 +134,22 @@ export function HomeContinueReading() {
         latest = null;
       }
       if (!alive) return;
-      if (latest) {
+      if (latest?.book) {
         setRow(latest);
         setLoading(false);
         return;
       }
 
-      // No history yet: a featured church book, then any church book, then a classic.
+      // No history yet: the church's featured CCEL classic.
       try {
         const { data } = await supabase
-          .from("church_library_books")
-          .select("id,title,author,cover_url")
+          .from("ccel_library_books")
+          .select("*")
+          .eq("source", "ccel")
           .order("is_featured", { ascending: false })
-          .order("created_at", { ascending: false })
+          .order("created_at", { ascending: true })
           .limit(1);
-        if (data && data[0]) {
-          if (!alive) return;
-          setFallback({
-            title: data[0].title,
-            author: data[0].author,
-            cover_url: data[0].cover_url,
-            to: { to: "/library/$itemId", params: { itemId: data[0].id } },
-            label: "Featured",
-          });
-          setLoading(false);
-          return;
-        }
-      } catch {
-        // fall through to the classic
-      }
-
-      try {
-        const catalog = await fetchCatalog({ search: "A Commentary on the Epistle to the Ephesians" });
-        const book = catalog.books[0];
-        if (book && alive) {
-          setFallback({
-            title: book.title,
-            author: book.author,
-            cover_url: book.cover_url,
-            to: { to: "/library/classic/$bookId", params: { bookId: book.external_id } },
-            label: "From the classics",
-          });
-        }
+        if (data && data[0] && alive) setFallback(data[0]);
       } catch {
         // The Library link below still works.
       }
@@ -204,14 +184,21 @@ export function HomeContinueReading() {
 
   const shown = row
     ? {
-        title: row.title,
-        author: row.author,
-        cover_url: row.cover_url,
+        title: row.book.title,
+        author: row.book.author,
+        cover_url: row.book.cover_url,
         to: readerLink(row),
         label: `${row.progress_percent}% read`,
         percent: row.progress_percent,
       }
-    : { ...fallback, percent: 0 };
+    : {
+        title: fallback.title,
+        author: fallback.author,
+        cover_url: fallback.cover_url,
+        to: bookLink(fallback),
+        label: "Featured classic",
+        percent: 0,
+      };
 
   return (
     <Link
@@ -245,7 +232,7 @@ export function HomeContinueReading() {
 }
 
 /** The member's saved books, shown under the continue-reading strip. */
-export function SavedBooks({ rows, onOpen }) {
+export function SavedBooks({ rows }) {
   if (!rows.length) return null;
   return (
     <section className="mb-5" aria-label="Saved books">
@@ -256,15 +243,21 @@ export function SavedBooks({ rows, onOpen }) {
         {rows.map((row) => (
           <Link
             key={row.id}
-            {...onOpen(row)}
+            {...readerLink(row)}
             className="flex w-[176px] flex-none items-center gap-2.5 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] p-2.5 no-underline"
           >
-            <BookCover src={row.cover_url} title={row.title} className="h-[46px] w-[33px] flex-none" />
+            <BookCover
+              src={row.book?.cover_url}
+              title={row.book?.title || "Saved book"}
+              className="h-[46px] w-[33px] flex-none"
+            />
             <span className="min-w-0 flex-1">
               <span className="line-clamp-2 block text-[11px] font-semibold leading-tight text-ink">
-                {row.title}
+                {row.book?.title}
               </span>
-              <span className="mt-0.5 block truncate text-[9.5px] text-mu">{row.author}</span>
+              <span className="mt-0.5 block truncate text-[9.5px] text-mu">
+                {row.book?.author}
+              </span>
             </span>
           </Link>
         ))}

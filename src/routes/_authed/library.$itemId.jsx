@@ -23,9 +23,10 @@ function LibraryReader() {
 
     (async () => {
       const { data, error } = await supabase
-        .from("church_library_books")
+        .from("ccel_library_books")
         .select("*")
         .eq("id", itemId)
+        .eq("source", "church")
         .maybeSingle();
 
       if (!alive) return;
@@ -42,25 +43,13 @@ function LibraryReader() {
 
       // Opening a church resource records it in the member's reading list.
       try {
-        const progress = await getReadingProgress(supabase, "church", itemId);
+        const progress = await getReadingProgress(supabase, itemId);
         if (!alive) return;
         setSaved(!!progress?.is_bookmarked);
-        await saveReadingProgress(
-          supabase,
-          {
-            source: "church",
-            book_id: itemId,
-            title: data.title,
-            author: data.author,
-            cover_url: data.cover_url,
-            read_url: data.file_url,
-          },
-          {
-            current_page: progress?.current_page || 1,
-            total_pages: progress?.total_pages || 1,
-            progress_percent: progress?.progress_percent || 1,
-          },
-        );
+        await saveReadingProgress(supabase, itemId, {
+          current_section_index: 0,
+          progress_percent: progress?.progress_percent || 1,
+        });
       } catch {
         // Tracking is optional; the document still opens.
       }
@@ -76,18 +65,7 @@ function LibraryReader() {
     const next = !saved;
     setSaved(next);
     try {
-      await saveReadingProgress(
-        supabase,
-        {
-          source: "church",
-          book_id: item.id,
-          title: item.title,
-          author: item.author,
-          cover_url: item.cover_url,
-          read_url: item.file_url,
-        },
-        { is_bookmarked: next },
-      );
+      await saveReadingProgress(supabase, item.id, { is_bookmarked: next });
       toast(next ? "Saved to your reading list" : "Removed from saved books");
     } catch {
       setSaved(!next);

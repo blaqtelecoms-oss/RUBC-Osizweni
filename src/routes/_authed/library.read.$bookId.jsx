@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   ArrowLeft,
@@ -7,22 +7,30 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  List,
   Moon,
   Sun,
 } from "lucide-react";
 import { toast } from "sonner";
 import EmptyState from "@/components/shell/EmptyState";
 import BookCover from "@/components/library/BookCover";
+import TableOfContents from "@/components/library/TableOfContents";
 import { supabase } from "@/lib/supabase";
-import { downloadPdf, fetchBookText, fetchClassicBook, paginateText } from "@/lib/gutendex";
 import { getReadingProgress, saveReadingProgress } from "@/lib/readingProgress";
+import {
+  downloadSectionPdf,
+  fetchCcelSection,
+  sectionAt,
+  sectionIndexFor,
+  sectionProgress,
+} from "@/lib/ccel";
 
-export const Route = createFileRoute("/_authed/library/classic/$bookId")({
+export const Route = createFileRoute("/_authed/library/read/$bookId")({
   validateSearch: (search) => ({
-    page: search.page ? Number(search.page) : undefined,
+    section: typeof search.section === "string" ? search.section : undefined,
   }),
   head: () => ({ meta: [{ title: "Reader — Rise-Up Bible Church" }] }),
-  component: ClassicReader,
+  component: CcelReader,
 });
 
 const SIZES = { s: 16, m: 18, l: 21 };
@@ -52,20 +60,22 @@ function readPref(key, fallback) {
   }
 }
 
-function ClassicReader() {
+function CcelReader() {
   const { bookId } = Route.useParams();
   const search = Route.useSearch();
-  const initialPage = useRef(Number(search.page) || 0);
 
   const [book, setBook] = useState(null);
-  const [pages, setPages] = useState([]);
-  const [fullText, setFullText] = useState("");
-  const [page, setPage] = useState(1);
   const [state, setState] = useState("loading");
   const [error, setError] = useState(null);
+  const [sectionIndex, setSectionIndex] = useState(0);
+  const [sectionHtml, setSectionHtml] = useState("");
+  const [sectionState, setSectionState] = useState("idle");
+  const [sectionError, setSectionError] = useState(null);
   const [saved, setSaved] = useState(false);
   const [size, setSize] = useState("m");
   const [theme, setTheme] = useState("cream");
+  const [tocOpen, setTocOpen] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     setSize(readPref("rubc-reader-size", "m"));
@@ -77,76 +87,92 @@ function ClassicReader() {
     setState("loading");
     setError(null);
     setBook(null);
-    setPages([]);
-    setFullText("");
+    setSectionHtml("");
 
     (async () => {
-      try {
-        // Read progress first: it also carries this book's details, which lets the
-        // reader open without waiting on the catalogue's slow single-book endpoint.
-        let progress = null;
-        try {
-          progress = await getReadingProgress(supabase, "gutendex", bookId);
-        } catch {
-          // Progress is optional — the book still opens.
-        }
+      const { data, error: loadError } = await supabase
+        .from("ccel_library_books")
+        .select("*")
+        .eq("id", bookId)
+        .maybeSingle();
 
-        const classic = await fetchClassicBook(bookId, progress);
-        const text = await fetchBookText(classic.read_url);
-        const split = paginateText(text);
-        if (!split.length) throw new Error("That edition has no readable pages.");
-
-        const wanted = initialPage.current || progress?.current_page || 1;
-        const index = Math.min(Math.max(Number(wanted) - 1, 0), split.length - 1);
-
-        if (!alive) return;
-        setBook(classic);
-        setPages(split);
-        setFullText(text);
-        setPage(index + 1);
-        setSaved(!!progress?.is_bookmarked);
-        setState("ready");
-      } catch (err) {
-        if (!alive) return;
-        setError(err?.message || "We couldn’t open this book.");
+      if (!alive) return;
+      if (loadError) {
+        setError(loadError.message);
         setState("error");
+        return;
       }
+      if (!data || data.source !== "ccel") {
+        setState("missing");
+        return;
+      }
+
+      let progress = null;
+      try {
+        progress = await getReadingProgress(supabase, bookId);
+      } catch {
+        // Progress is optional — the book still opens.
+      }
+      if (!alive) return;
+
+      const wanted = search.section
+        ? sectionIndexFor(data, search.section)
+        : sectionIndexFor(data, progress?.current_section_index || 0);
+
+      setBook(data);
+      setSaved(!!progress?.is_bookmarked);
+      setSectionIndex(wanted);
+      setState("ready");
     })();
 
     return () => {
       alive = false;
     };
-  }, [bookId]);
+  }, [bookId, search.section]);
 
-  const progressPercent = pages.length ? Math.round((page / pages.length) * 100) : 0;
+  const section = book ? sectionAt(book, sectionIndex) : null;
+  const sections = book?.sections || [];
 
-  // Save the page the reader is on, a moment after they stop turning pages.
+  // Fetch the open section through the CCEL function, then cache it.
   useEffect(() => {
-    if (state !== "ready" || !book || !pages.length) return undefined;
+    if (state !== "ready" || !book || !section) return undefined;
+    let alive = true;
+    setSectionState("loading");
+    setSectionError(null);
+
+    fetchCcelSection(book, section)
+      .then((html) => {
+        if (!alive) return;
+        setSectionHtml(html);
+        setSectionState("ready");
+      })
+      .catch((err) => {
+        if (!alive) return;
+        setSectionError(err?.message || "We couldn’t open this section.");
+        setSectionState("error");
+      });
+
+    return () => {
+      alive = false;
+    };
+  }, [state, book, section, retryKey]);
+
+  // Save the section the reader is on, a moment after they stop turning pages.
+  useEffect(() => {
+    if (state !== "ready" || !book || !section) return undefined;
     const timer = setTimeout(() => {
-      saveReadingProgress(
-        supabase,
-        {
-          source: "gutendex",
-          book_id: book.external_id,
-          title: book.title,
-          author: book.author,
-          cover_url: book.cover_url,
-          read_url: book.read_url,
-        },
-        {
-          current_page: page,
-          total_pages: pages.length,
-          progress_percent: progressPercent,
-        },
-      ).catch(() => {});
+      saveReadingProgress(supabase, book.id, {
+        current_section_index: sectionIndex,
+        current_section_slug: section.slug,
+        progress_percent: sectionProgress(sectionIndex, sections.length),
+      }).catch(() => {});
     }, 500);
     return () => clearTimeout(timer);
-  }, [page, state, book, pages.length, progressPercent]);
+  }, [state, book, section, sectionIndex, sections.length]);
 
   useEffect(() => {
     if (state === "ready") window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [page, state]);
+  }, [sectionIndex, state]);
 
   const changeSize = (next) => {
     setSize(next);
@@ -166,29 +192,12 @@ function ClassicReader() {
     }
   };
 
-  const onDownload = () => {
-    if (!book || !fullText) return;
-    downloadPdf(book.title, book.author, fullText);
-    toast("PDF saved to your device");
-  };
-
   const onBookmark = async () => {
     if (!book) return;
     const next = !saved;
     setSaved(next);
     try {
-      await saveReadingProgress(
-        supabase,
-        {
-          source: "gutendex",
-          book_id: book.external_id,
-          title: book.title,
-          author: book.author,
-          cover_url: book.cover_url,
-          read_url: book.read_url,
-        },
-        { is_bookmarked: next },
-      );
+      await saveReadingProgress(supabase, book.id, { is_bookmarked: next });
       toast(next ? "Saved to your reading list" : "Removed from saved books");
     } catch {
       setSaved(!next);
@@ -196,23 +205,37 @@ function ClassicReader() {
     }
   };
 
+  const onDownload = () => {
+    if (!book || !sectionHtml || !section) return;
+    downloadSectionPdf(book, section, sectionHtml);
+    toast("PDF saved to your device");
+  };
+
   const palette = THEMES[theme] || THEMES.cream;
+  const percent = sectionProgress(sectionIndex, sections.length);
 
   if (state === "loading") {
     return (
       <div>
         <div className="mb-4 h-[64px] animate-pulse rounded-[18px] bg-[rgba(25,21,16,0.05)]" />
-        <div className="h-[62vh] animate-pulse rounded-[22px] bg-[rgba(25,21,16,0.05)]" aria-label="Opening the book" />
+        <div
+          className="h-[62vh] animate-pulse rounded-[22px] bg-[rgba(25,21,16,0.05)]"
+          aria-label="Opening the book"
+        />
       </div>
     );
   }
 
-  if (state === "error") {
+  if (state !== "ready") {
     return (
       <EmptyState
         icon={BookOpen}
-        title="We couldn’t open this book"
-        hint={error}
+        title={state === "missing" ? "This book isn’t available" : "We couldn’t open this book"}
+        hint={
+          state === "missing"
+            ? "It may have been removed from the library."
+            : error || "Check your connection and try again."
+        }
         action={
           <Link to="/library" className="pill-btn mt-2">
             Back to the library
@@ -230,14 +253,18 @@ function ClassicReader() {
         </Link>
         <div className="min-w-0 flex-1">
           <p className="text-[9px] font-semibold uppercase tracking-[0.24em] text-[var(--brand)]">
-            Christian classic
+            {book.is_commentary ? "Commentary" : "Christian classic"}
           </p>
           <h1 className="h-display line-clamp-2 text-[22px] leading-tight text-ink lg:text-[26px]">
             {book.title}
           </h1>
           <p className="truncate text-[11.5px] text-mu">{book.author}</p>
         </div>
-        <BookCover src={book.cover_url} title={book.title} className="hidden h-[74px] w-[52px] flex-none sm:block" />
+        <BookCover
+          src={book.cover_url}
+          title={book.title}
+          className="hidden h-[74px] w-[52px] flex-none sm:block"
+        />
         <button
           type="button"
           onClick={onBookmark}
@@ -257,7 +284,26 @@ function ClassicReader() {
         className="mb-3 flex flex-wrap items-center gap-2 rounded-full border px-3 py-2"
         style={{ borderColor: palette.border, background: palette.chrome }}
       >
-        <span className="text-[9px] font-semibold uppercase tracking-[0.16em]" style={{ color: palette.muted }}>
+        <button
+          type="button"
+          onClick={() => setTocOpen(true)}
+          className="flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[10px] font-semibold"
+          style={{ borderColor: palette.border, color: palette.text }}
+        >
+          <List className="h-3.5 w-3.5" aria-hidden="true" />
+          Contents
+        </button>
+
+        <span
+          className="mx-0.5 h-5 w-px"
+          style={{ background: palette.border }}
+          aria-hidden="true"
+        />
+
+        <span
+          className="text-[9px] font-semibold uppercase tracking-[0.16em]"
+          style={{ color: palette.muted }}
+        >
           Text
         </span>
         <div className="flex items-center gap-1">
@@ -280,7 +326,11 @@ function ClassicReader() {
           ))}
         </div>
 
-        <span className="mx-1 h-5 w-px" style={{ background: palette.border }} aria-hidden="true" />
+        <span
+          className="mx-0.5 h-5 w-px"
+          style={{ background: palette.border }}
+          aria-hidden="true"
+        />
 
         <button
           type="button"
@@ -300,7 +350,7 @@ function ClassicReader() {
         <button
           type="button"
           onClick={onDownload}
-          disabled={!fullText}
+          disabled={!sectionHtml}
           className="flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[10px] font-semibold disabled:opacity-40"
           style={{ borderColor: palette.border, color: palette.text }}
         >
@@ -309,7 +359,7 @@ function ClassicReader() {
         </button>
 
         <span className="ml-auto text-[10px] font-semibold" style={{ color: palette.muted }}>
-          {progressPercent}%
+          {percent}%
         </span>
       </div>
 
@@ -317,12 +367,44 @@ function ClassicReader() {
         className="rounded-[22px] border p-5 shadow-[0_24px_50px_-40px_rgba(28,25,23,0.6)] md:p-8"
         style={{ background: palette.page, borderColor: palette.border, color: palette.text }}
       >
-        <p
-          className="whitespace-pre-line font-serifd"
-          style={{ fontSize: `${SIZES[size]}px`, lineHeight: 1.75 }}
-        >
-          {pages[page - 1]}
-        </p>
+        {section ? (
+          <p
+            className="mb-4 border-b pb-3 text-[9px] font-semibold uppercase tracking-[0.22em]"
+            style={{ color: palette.muted, borderColor: palette.border }}
+          >
+            {section.title}
+          </p>
+        ) : null}
+
+        {sectionState === "loading" ? (
+          <div className="space-y-3" aria-label="Loading the section">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div
+                key={i}
+                className="h-3.5 animate-pulse rounded-full"
+                style={{ background: palette.border, width: `${92 - i * 7}%` }}
+              />
+            ))}
+          </div>
+        ) : sectionState === "error" ? (
+          <div>
+            <p className="font-serifd text-[16px] leading-relaxed">{sectionError}</p>
+            <button
+              type="button"
+              onClick={() => setRetryKey((key) => key + 1)}
+              className="mt-4 rounded-full border px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.12em]"
+              style={{ borderColor: palette.border, color: palette.text }}
+            >
+              Try again
+            </button>
+          </div>
+        ) : (
+          <div
+            className="ccel-prose"
+            style={{ fontSize: `${SIZES[size]}px`, lineHeight: 1.75 }}
+            dangerouslySetInnerHTML={{ __html: sectionHtml }}
+          />
+        )}
       </article>
 
       <div className="mt-4">
@@ -330,38 +412,49 @@ function ClassicReader() {
           className="mb-3 h-1.5 w-full overflow-hidden rounded-full"
           style={{ background: palette.border }}
           role="progressbar"
-          aria-valuenow={progressPercent}
+          aria-valuenow={percent}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-label="Reading progress"
         >
           <span
             className="block h-full rounded-full bg-[#ff6600] transition-[width]"
-            style={{ width: `${progressPercent}%` }}
+            style={{ width: `${percent}%` }}
           />
         </div>
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
             className="pill-btn disabled:opacity-40"
-            disabled={page <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            disabled={sectionIndex <= 0}
+            onClick={() => setSectionIndex((index) => Math.max(0, index - 1))}
           >
             <ChevronLeft className="h-4 w-4" aria-hidden="true" /> Previous
           </button>
-          <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-mu">
-            Page {page} of {pages.length}
+          <span className="text-center text-[10px] font-semibold uppercase tracking-[0.16em] text-mu">
+            Section {sectionIndex + 1} of {sections.length}
           </span>
           <button
             type="button"
             className="pill-btn disabled:opacity-40"
-            disabled={page >= pages.length}
-            onClick={() => setPage((p) => Math.min(pages.length, p + 1))}
+            disabled={sectionIndex >= sections.length - 1}
+            onClick={() => setSectionIndex((index) => Math.min(sections.length - 1, index + 1))}
           >
             Next <ChevronRight className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       </div>
+
+      <TableOfContents
+        open={tocOpen}
+        onOpenChange={setTocOpen}
+        sections={sections}
+        currentIndex={sectionIndex}
+        onSelect={(index) => {
+          setSectionIndex(index);
+          setTocOpen(false);
+        }}
+      />
     </div>
   );
 }

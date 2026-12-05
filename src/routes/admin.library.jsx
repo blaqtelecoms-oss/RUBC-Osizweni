@@ -50,8 +50,9 @@ function AdminLibrary() {
   const load = async () => {
     setError(null);
     const { data, error: loadError } = await supabase
-      .from("church_library_books")
+      .from("ccel_library_books")
       .select("*")
+      .eq("source", "church")
       .order("is_featured", { ascending: false })
       .order("created_at", { ascending: false });
     if (loadError) {
@@ -94,13 +95,18 @@ function AdminLibrary() {
     setBusy(true);
     const payload = {
       ...form,
+      source: "church",
       title: form.title.trim(),
       author: form.author.trim() || "Rise-Up Bible Church",
       category: form.category.trim() || "Study Guide",
     };
     const { error: saveError } = editingId
-      ? await supabase.from("church_library_books").update(payload).eq("id", editingId)
-      : await supabase.from("church_library_books").insert(payload);
+      ? await supabase
+          .from("ccel_library_books")
+          .update(payload)
+          .eq("id", editingId)
+          .eq("source", "church")
+      : await supabase.from("ccel_library_books").insert({ ...payload, sections: [] });
 
     if (saveError) {
       toast("The book couldn’t be saved.");
@@ -117,9 +123,10 @@ function AdminLibrary() {
 
   const toggleFeatured = async (item) => {
     const { error: featureError } = await supabase
-      .from("church_library_books")
+      .from("ccel_library_books")
       .update({ is_featured: !item.is_featured })
-      .eq("id", item.id);
+      .eq("id", item.id)
+      .eq("source", "church");
     if (featureError) {
       toast("Couldn’t change that book.");
       return;
@@ -131,9 +138,10 @@ function AdminLibrary() {
   const remove = async (item) => {
     if (!window.confirm(`Delete “${item.title}”?`)) return;
     const { error: deleteError } = await supabase
-      .from("church_library_books")
+      .from("ccel_library_books")
       .delete()
-      .eq("id", item.id);
+      .eq("id", item.id)
+      .eq("source", "church");
     if (deleteError) {
       toast("Couldn’t delete that book.");
       return;

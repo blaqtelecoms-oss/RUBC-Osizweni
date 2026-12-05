@@ -751,6 +751,75 @@
   .safe-bottom {
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
+
+  /* CCEL reader: sanitized section HTML, themed by the article around it. */
+  .ccel-prose {
+    font-family: var(--font-heading);
+    font-variation-settings: "SOFT" 0;
+    overflow-wrap: anywhere;
+  }
+  .ccel-prose p {
+    margin: 0 0 1.05em;
+  }
+  .ccel-prose h1,
+  .ccel-prose h2,
+  .ccel-prose h3,
+  .ccel-prose h4,
+  .ccel-prose h5,
+  .ccel-prose h6 {
+    margin: 1.6em 0 0.6em;
+    font-family: var(--font-heading);
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+  }
+  .ccel-prose h1 {
+    font-size: 1.45em;
+  }
+  .ccel-prose h2 {
+    font-size: 1.28em;
+  }
+  .ccel-prose h3 {
+    font-size: 1.15em;
+  }
+  .ccel-prose h4,
+  .ccel-prose h5,
+  .ccel-prose h6 {
+    font-size: 1.02em;
+  }
+  .ccel-prose blockquote {
+    margin: 1.2em 0;
+    border-left: 3px solid #ff6600;
+    padding-left: 1em;
+    font-style: italic;
+    opacity: 0.92;
+  }
+  .ccel-prose a {
+    color: #ff6600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .ccel-prose ul,
+  .ccel-prose ol {
+    margin: 0 0 1.1em 1.25em;
+    padding: 0;
+  }
+  .ccel-prose li {
+    margin-bottom: 0.35em;
+  }
+  .ccel-prose hr {
+    margin: 1.8em 0;
+    border: 0;
+    border-top: 1px solid currentColor;
+    opacity: 0.18;
+  }
+  .ccel-prose sup,
+  .ccel-prose sub {
+    font-size: 0.72em;
+  }
+  .ccel-prose > :first-child {
+    margin-top: 0;
+  }
 }
 
 @keyframes ph-wave {
