@@ -67,6 +67,7 @@ function CcelReader() {
 
   const [book, setBook] = useState(null);
   const [toc, setToc] = useState([]);
+  const [edition, setEdition] = useState(null);
   const [state, setState] = useState("loading");
   const [error, setError] = useState(null);
   const [sectionIndex, setSectionIndex] = useState(0);
@@ -90,6 +91,7 @@ function CcelReader() {
     setError(null);
     setBook(null);
     setToc([]);
+    setEdition(null);
     setSectionHtml("");
 
     (async () => {
@@ -112,9 +114,18 @@ function CcelReader() {
 
       // Catalogue works store no section list: read their contents on first open.
       let sections = data.sections || [];
+      let readFrom = null;
       if (!sections.length) {
         try {
-          sections = await fetchCcelWork(data.author_slug, data.work_slug);
+          const resolved = await fetchCcelWork(data.author_slug, data.work_slug);
+          if (!alive) return;
+          if (resolved.unavailable) {
+            setBook(data);
+            setState("unavailable");
+            return;
+          }
+          sections = resolved.sections;
+          readFrom = resolved.edition;
         } catch (tocError) {
           if (!alive) return;
           setError(tocError?.message || "We couldn’t open this book.");
@@ -123,6 +134,7 @@ function CcelReader() {
         }
         if (!alive) return;
         setToc(sections);
+        setEdition(readFrom);
       }
 
       let progress = null;
@@ -161,7 +173,7 @@ function CcelReader() {
     setSectionState("loading");
     setSectionError(null);
 
-    fetchCcelSection(book, section)
+    fetchCcelSection(book, section, edition)
       .then((html) => {
         if (!alive) return;
         setSectionHtml(html);
@@ -176,7 +188,7 @@ function CcelReader() {
     return () => {
       alive = false;
     };
-  }, [state, book, section, retryKey]);
+  }, [state, book, section, edition, retryKey]);
 
   // Save the section the reader is on, a moment after they stop turning pages.
   useEffect(() => {
@@ -248,14 +260,17 @@ function CcelReader() {
   }
 
   if (state !== "ready") {
+    const unavailable = state === "missing" || state === "unavailable";
     return (
       <EmptyState
         icon={BookOpen}
-        title={state === "missing" ? "This book isn’t available" : "We couldn’t open this book"}
+        title={unavailable ? "This book isn’t available" : "We couldn’t open this book"}
         hint={
           state === "missing"
             ? "It may have been removed from the library."
-            : error || "Check your connection and try again."
+            : state === "unavailable"
+              ? "CCEL has no readable text for this title yet."
+              : error || "Check your connection and try again."
         }
         action={
           <Link to="/library" className="pill-btn mt-2">
@@ -284,6 +299,8 @@ function CcelReader() {
         <BookCover
           src={book.cover_url}
           title={book.title}
+          author={book.author}
+          category={book.is_commentary ? "Commentary" : book.category}
           className="hidden h-[74px] w-[52px] flex-none sm:block"
         />
         <button
@@ -427,7 +444,9 @@ function CcelReader() {
           />
         )}
 
-        {children.length && sectionState === "ready" && sectionHtml.replace(/<[^>]+>/g, " ").trim().length < 400 ? (
+        {children.length &&
+        (sectionState === "error" ||
+          (sectionState === "ready" && sectionHtml.replace(/<[^>]+>/g, " ").trim().length < 400)) ? (
           <div className="mt-5 border-t pt-4" style={{ borderColor: palette.border }}>
             <p
               className="mb-2 text-[9px] font-semibold uppercase tracking-[0.18em]"

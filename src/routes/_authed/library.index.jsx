@@ -176,7 +176,9 @@ function LibraryPage() {
     let request = supabase
       .from("ccel_library_books")
       .select("*", { count: "exact" })
-      .eq("source", "ccel");
+      .eq("source", "ccel")
+      // CCEL holds a few works as metadata only; they are not offered to read.
+      .eq("is_available", true);
 
     const term = debouncedQuery.trim().replace(/[%,()]/g, " ").trim();
     if (term) request = request.or(`title.ilike.%${term}%,author.ilike.%${term}%`);

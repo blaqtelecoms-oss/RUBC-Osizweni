@@ -30,7 +30,13 @@ export default function BookCard({ book, progress, saved, onToggleSave }) {
 
       <Link {...link} className="block no-underline">
         <div className="mb-3 h-[132px] w-full">
-          <BookCover src={book.cover_url} title={book.title} className="h-full w-full" />
+          <BookCover
+            src={book.cover_url}
+            title={book.title}
+            author={book.author}
+            category={book.source === "church" ? "Church resource" : book.category}
+            className="h-full w-full"
+          />
         </div>
         <p className="line-clamp-2 text-[12.5px] font-semibold text-[hsl(var(--foreground))]">
           {book.title}

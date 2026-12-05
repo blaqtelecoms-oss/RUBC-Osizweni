@@ -81,6 +81,8 @@ export function ContinueReadingBanner() {
               <BookCover
                 src={row.book.cover_url}
                 title={row.book.title}
+                author={row.book.author}
+                category={row.book.category}
                 className="h-[62px] w-[44px] flex-none"
               />
               <div className="min-w-0 flex-1">
@@ -187,6 +189,7 @@ export function HomeContinueReading() {
         title: row.book.title,
         author: row.book.author,
         cover_url: row.book.cover_url,
+        category: row.book.category,
         to: readerLink(row),
         label: `${row.progress_percent}% read`,
         percent: row.progress_percent,
@@ -195,6 +198,7 @@ export function HomeContinueReading() {
         title: fallback.title,
         author: fallback.author,
         cover_url: fallback.cover_url,
+        category: fallback.category,
         to: bookLink(fallback),
         label: "Featured classic",
         percent: 0,
@@ -206,7 +210,13 @@ export function HomeContinueReading() {
       className="group flex items-center gap-3.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] p-3 no-underline transition-colors hover:border-[rgba(138,106,52,0.4)]"
     >
       <span className="block h-[62px] w-[44px] flex-none">
-        <BookCover src={shown.cover_url} title={shown.title} className="h-full w-full" />
+        <BookCover
+          src={shown.cover_url}
+          title={shown.title}
+          author={shown.author}
+          category={shown.category}
+          className="h-full w-full"
+        />
       </span>
       <span className="min-w-0 flex-1">
         <span className="block truncate font-serifd text-[15px] leading-tight text-ink">
@@ -249,6 +259,8 @@ export function SavedBooks({ rows }) {
             <BookCover
               src={row.book?.cover_url}
               title={row.book?.title || "Saved book"}
+              author={row.book?.author}
+              category={row.book?.category}
               className="h-[46px] w-[33px] flex-none"
             />
             <span className="min-w-0 flex-1">

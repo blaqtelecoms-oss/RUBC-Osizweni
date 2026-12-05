@@ -90,8 +90,8 @@ export function bookLink(book, progress = null) {
   };
 }
 
-function sectionCacheKey(book, section) {
-  return `rubc-ccel-section:${book.author_slug}/${book.work_slug}/${section.slug}`;
+function sectionCacheKey(author, work, section) {
+  return `rubc-ccel-section:v2:${author}/${work}/${section.slug}`;
 }
 
 /** The Supabase Edge Function that fronts CCEL for the browser. */
@@ -112,14 +112,18 @@ const workCache = new Map();
 /**
  * A work's table of contents. The catalogue holds a few thousand works, so a
  * work's sections are read from CCEL the first time it is opened and cached.
+ *
+ * Resolves to `{ sections, edition, unavailable }`. The edition is the author and
+ * work the sections actually live under: a work printed inside a larger volume
+ * (the Ante-Nicene fathers) is read from the volume's own CCEL path.
  */
 export async function fetchCcelWork(authorSlug, workSlug) {
   if (!authorSlug || !workSlug) throw new Error("This work has no readable sections.");
 
-  const key = `rubc-ccel-work:${authorSlug}/${workSlug}`;
+  const key = `rubc-ccel-work:v2:${authorSlug}/${workSlug}`;
   if (workCache.has(key)) return workCache.get(key);
   const cached = readLocal(key, SECTION_TTL);
-  if (Array.isArray(cached) && cached.length) {
+  if (cached && Array.isArray(cached.sections) && cached.sections.length) {
     workCache.set(key, cached);
     return cached;
   }
@@ -147,11 +151,24 @@ export async function fetchCcelWork(authorSlug, workSlug) {
       title: section.title || section.slug,
       order: section.order || index + 1,
     }));
-  if (!sections.length) throw new Error("CCEL has no contents for this work yet.");
+  const edition = {
+    author: data?.author || authorSlug,
+    work: data?.work || workSlug,
+  };
 
-  workCache.set(key, sections);
-  writeLocal(key, sections);
-  return sections;
+  if (!sections.length) {
+    if (data?.unavailable) {
+      const missing = { sections: [], edition, unavailable: true };
+      workCache.set(key, missing);
+      return missing;
+    }
+    throw new Error("CCEL has no contents for this work yet.");
+  }
+
+  const resolved = { sections, edition, unavailable: false };
+  workCache.set(key, resolved);
+  writeLocal(key, resolved);
+  return resolved;
 }
 
 /** The sections nested under one section — a chapter's parts, a book's chapters. */
@@ -165,12 +182,14 @@ export function childSections(sections, section) {
  * One section's sanitized HTML. Cached in localStorage so page turns are
  * instant and the last-read sections still open offline.
  */
-export async function fetchCcelSection(book, section) {
-  if (!book?.author_slug || !book?.work_slug || !section?.slug) {
+export async function fetchCcelSection(book, section, edition = null) {
+  const author = edition?.author || book?.author_slug;
+  const work = edition?.work || book?.work_slug;
+  if (!author || !work || !section?.slug) {
     throw new Error("This work has no readable sections.");
   }
 
-  const key = sectionCacheKey(book, section);
+  const key = sectionCacheKey(author, work, section);
   if (memoryCache.has(key)) return memoryCache.get(key);
   const cached = readLocal(key, SECTION_TTL);
   if (cached) {
@@ -180,8 +199,8 @@ export async function fetchCcelSection(book, section) {
   }
 
   const { url, headers } = functionsEndpoint("fetch-ccel-section", {
-    author: book.author_slug,
-    work: book.work_slug,
+    author,
+    work,
     section: section.slug,
   });
 

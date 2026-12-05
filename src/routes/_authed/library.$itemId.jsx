@@ -111,7 +111,13 @@ function LibraryReader() {
           <h1 className="gold-title h-display truncate text-[26px] leading-tight">{item.title}</h1>
           <p className="truncate text-[11.5px] text-mu">{item.author || "Rise-Up Bible Church"}</p>
         </div>
-        <BookCover src={item.cover_url} title={item.title} className="hidden h-[64px] w-[45px] flex-none sm:block" />
+        <BookCover
+          src={item.cover_url}
+          title={item.title}
+          author={item.author}
+          category={item.category}
+          className="hidden h-[64px] w-[45px] flex-none sm:block"
+        />
         <button
           type="button"
           onClick={onBookmark}

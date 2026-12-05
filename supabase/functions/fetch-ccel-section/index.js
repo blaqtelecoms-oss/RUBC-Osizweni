@@ -6,10 +6,15 @@
 // navigation chrome and every attribute except safe links, and returns the
 // clean HTML fragment as JSON.
 //
-// Some CCEL pages are only a chapter heading with the real text in sub-sections.
-// When that happens — or when the section page itself fails — the function falls
-// back to the work's ThML source, which holds the whole chapter, and returns that
-// instead so a member never lands on a blank page.
+// CCEL serves a section three ways, and they do not always agree:
+//
+//   1. `{section}.html?html=true` — the reader fragment, which is what the page
+//      shows, but some pages answer with an error page instead;
+//   2. `{section}.html` — the full page, whose `.book-content` block holds the
+//      same text when the fragment endpoint fails;
+//   3. the work's ThML source (`{version}.xml`), which holds the whole volume.
+//
+// The function walks those in order, so a member never lands on a blank page.
 //
 // Deployed with verify_jwt = false: the upstream content is public, and the
 // function only ever talks to www.ccel.org.
@@ -18,13 +23,14 @@ const ALLOWED_HOST = "www.ccel.org";
 const SLUG = /^(?!.*\.\.)[A-Za-z0-9._-]{1,120}$/;
 const MAX_BYTES = 24 * 1024 * 1024;
 const THIN_TEXT = 400;
-// A chapter index page is filled from the work source, but a whole book is not:
-// past this size the reader offers its sub-sections instead of one huge page.
+// A whole volume is not a section: past this size the reader offers the work's
+// sub-sections instead of one huge page.
 const MAX_FRAGMENT = 400 * 1024;
 // Whole-Bible sets (Matthew Henry's volumes, Schaff) are ~10 MB: too slow to pull
 // per page, so those keep their section list instead.
 const MAX_XML_BYTES = 4 * 1024 * 1024;
 const USER_AGENT = "RiseUpBibleChurchLibrary/1.0 (+https://rubcosizweni.com)";
+const NO_READER = /there does not appear to be a reader compatible version/i;
 
 const CORS = {
   "access-control-allow-origin": "*",
@@ -77,11 +83,11 @@ function textLength(html) {
   return String(html || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().length;
 }
 
-/** Keep only the reading pane of a CCEL section page. */
+/** Keep only the reading pane of a CCEL section page, if it has one. */
 function extractContent(html) {
   const source = String(html || "");
   const start = source.search(/<div[^>]*class="[^"]*\bbook-content\b[^"]*"/i);
-  if (start < 0) return source;
+  if (start < 0) return "";
   const after = source.slice(start);
   const end = after.search(/<table[^>]*class="[^"]*book_navbar/i);
   return end > 0 ? after.slice(0, end) : after;
@@ -111,43 +117,87 @@ function thmlToHtml(xml) {
     .replace(/<\/tr>/gi, "</p>");
 }
 
-/**
- * The whole chapter from the work's XML source, used when the section page is
- * only a heading or cannot be read at all.
- */
-async function fromWorkXml(author, work, section) {
-  let response;
+async function fetchText(url, accept) {
   try {
-    response = await fetch(`https://${ALLOWED_HOST}/ccel/${author}/${work}.xml`, {
-      headers: { accept: "application/xml", "user-agent": USER_AGENT },
+    const response = await fetch(url, {
+      headers: { accept, "user-agent": USER_AGENT },
       redirect: "follow",
       signal: AbortSignal.timeout(25000),
     });
+    if (!response.ok) return "";
+    const announced = Number(response.headers.get("content-length") || 0);
+    if (announced > MAX_BYTES) return "";
+    const text = await response.text();
+    return text.length > MAX_BYTES ? "" : text;
   } catch {
     return "";
   }
-  if (!response.ok) return "";
+}
 
-  const announced = Number(response.headers.get("content-length") || 0);
-  if (announced > MAX_XML_BYTES) return "";
+/** The work's XML source, used when neither section page can be read. */
+async function fromWorkXml(author, work, section) {
+  const parts = String(section).split(".");
+  const version = parts[0];
+  const rest = parts.slice(1);
+  const candidates = [`https://${ALLOWED_HOST}/ccel/${author}/${work}.xml`];
+  if (version && version !== work) {
+    candidates.push(`https://${ALLOWED_HOST}/ccel/s/${author}/${version}.xml`);
+  }
 
-  const xml = await response.text();
-  if (xml.length > MAX_BYTES) return "";
+  for (const url of candidates) {
+    const xml = await fetchText(url, "application/xml");
+    if (!xml || (!xml.startsWith("<?xml") && !xml.includes("<ThML"))) continue;
 
-  const prefix = `${work}.`;
-  const rest = section.startsWith(prefix) ? section.slice(prefix.length) : section;
-  const rootId = rest.split(".")[0];
-  if (!SLUG.test(rootId)) return "";
+    // The section's root element is the first id below the volume's own name.
+    const rootId = rest[0] || work;
+    if (!SLUG.test(rootId)) continue;
 
-  const open = new RegExp(`<div1\\b[^>]*\\bid="${rootId}"`, "i");
-  const match = open.exec(xml);
-  if (!match) return "";
+    const open = new RegExp(`<div1\\b[^>]*\\bid="${rootId}"`, "i");
+    const match = open.exec(xml);
+    if (!match) continue;
 
-  const end = xml.indexOf("</div1>", match.index);
-  const fragment = end > 0 ? xml.slice(match.index, end + 7) : xml.slice(match.index);
-  if (fragment.length > MAX_FRAGMENT * 4) return "";
-  const html = sanitizeCcelHtml(thmlToHtml(fragment));
-  return html.length > MAX_FRAGMENT ? "" : html;
+    const end = xml.indexOf("</div1>", match.index);
+    const fragment = end > 0 ? xml.slice(match.index, end + 7) : xml.slice(match.index);
+    if (fragment.length > MAX_FRAGMENT * 4) continue;
+    const html = sanitizeCcelHtml(thmlToHtml(fragment));
+    if (html && html.length <= MAX_FRAGMENT) return html;
+  }
+  return "";
+}
+
+/**
+ * The section's HTML: the reader fragment first, then the full page's reading
+ * pane, then the volume source.
+ */
+async function readSection(author, work, section) {
+  const base = `https://${ALLOWED_HOST}/ccel/${author}/${work}/${section}.html`;
+
+  const fragment = await fetchText(`${base}?html=true`, "text/html");
+  if (fragment && !NO_READER.test(fragment) && !/error\s*-\s*christian classics/i.test(fragment)) {
+    const html = sanitizeCcelHtml(fragment);
+    if (textLength(html) >= THIN_TEXT) return html;
+  }
+
+  const page = await fetchText(base, "text/html");
+  if (page && !NO_READER.test(page)) {
+    const html = sanitizeCcelHtml(extractContent(page));
+    if (textLength(html) >= THIN_TEXT) return html;
+  }
+
+  const xml = await fromWorkXml(author, work, section);
+  if (xml) return xml;
+
+  // A heading-only section (a chapter the volume splits into parts): the reader
+  // shows its sub-sections, so return the heading rather than an error.
+  if (fragment && !NO_READER.test(fragment)) {
+    const html = sanitizeCcelHtml(fragment);
+    if (textLength(html) > 0) return html;
+  }
+  if (page && !NO_READER.test(page)) {
+    const html = sanitizeCcelHtml(extractContent(page));
+    if (textLength(html) > 0) return html;
+  }
+  return "";
 }
 
 function json(body, status = 200) {
@@ -170,39 +220,8 @@ Deno.serve(async (req) => {
     return json({ error: "A valid author, work and section are required." }, 400);
   }
 
-  const target = `https://${ALLOWED_HOST}/ccel/${author}/${work}/${section}.html?html=true`;
-
-  let upstream = null;
-  try {
-    upstream = await fetch(target, {
-      headers: { accept: "text/html", "user-agent": USER_AGENT },
-      redirect: "follow",
-      signal: AbortSignal.timeout(25000),
-    });
-  } catch {
-    upstream = null;
-  }
-
-  if (upstream && upstream.ok) {
-    const size = Number(upstream.headers.get("content-length") || 0);
-    if (size <= MAX_BYTES) {
-      const raw = await upstream.text();
-      const notFound = /error\s*-\s*christian classics ethereal library/i.test(raw);
-      if (!notFound) {
-        const html = sanitizeCcelHtml(extractContent(raw));
-        if (html && textLength(html) >= THIN_TEXT) {
-          return json({ html, source: target });
-        }
-        // A heading-only page: fall through to the work's own text.
-        const full = await fromWorkXml(author, work, section);
-        if (full) return json({ html: full, source: `${target} (work source)` });
-        if (html) return json({ html, source: target, thin: true });
-      }
-    }
-  }
-
-  const fallback = await fromWorkXml(author, work, section);
-  if (fallback) return json({ html: fallback, source: "work source" });
+  const html = await readSection(author, work, section);
+  if (html) return json({ html, source: `https://${ALLOWED_HOST}/ccel/${author}/${work}/${section}.html` });
 
   return json({ error: "That section could not be loaded from CCEL." }, 502);
 });
