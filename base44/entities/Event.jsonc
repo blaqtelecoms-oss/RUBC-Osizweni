@@ -1,0 +1,63 @@
+{
+  "name": "Event",
+  "type": "object",
+  "properties": {
+    "title": {
+      "type": "string",
+      "title": "Title"
+    },
+    "description": {
+      "type": "string",
+      "title": "Description"
+    },
+    "location": {
+      "type": "string",
+      "title": "Location"
+    },
+    "starts_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Starts"
+    },
+    "ends_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Ends"
+    },
+    "recurrence": {
+      "type": "string",
+      "title": "Recurrence",
+      "enum": [
+        "none",
+        "weekly"
+      ],
+      "enumColors": [
+        "gray",
+        "gold"
+      ],
+      "default": "none"
+    }
+  },
+  "required": [
+    "title",
+    "starts_at"
+  ],
+  "rls": {
+    "read": {},
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

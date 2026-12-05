@@ -1,0 +1,161 @@
+{
+  "name": "Member",
+  "type": "object",
+  "properties": {
+    "user_id": {
+      "type": "string",
+      "title": "App user id"
+    },
+    "full_name": {
+      "type": "string",
+      "title": "Full name"
+    },
+    "first_name": {
+      "type": "string",
+      "title": "First name"
+    },
+    "last_name": {
+      "type": "string",
+      "title": "Surname"
+    },
+    "email": {
+      "type": "string",
+      "title": "Email"
+    },
+    "phone": {
+      "type": "string",
+      "title": "Phone number"
+    },
+    "address_line1": {
+      "type": "string",
+      "title": "Street address"
+    },
+    "address_line2": {
+      "type": "string",
+      "title": "Suburb / unit"
+    },
+    "city": {
+      "type": "string",
+      "title": "City"
+    },
+    "province": {
+      "type": "string",
+      "title": "Province"
+    },
+    "postal_code": {
+      "type": "string",
+      "title": "Postal code"
+    },
+    "serving_role": {
+      "type": "string",
+      "title": "Serving role",
+      "enum": [
+        "member",
+        "usher",
+        "worship_minister",
+        "media_team",
+        "children_ministry",
+        "youth_ministry",
+        "hospitality",
+        "prayer_team",
+        "other"
+      ],
+      "enumColors": [
+        "gray",
+        "blue",
+        "purple",
+        "red",
+        "yellow",
+        "green",
+        "pink",
+        "blue",
+        "gray"
+      ],
+      "default": "member"
+    },
+    "onboarding_complete": {
+      "type": "boolean",
+      "title": "Profile completed",
+      "default": false
+    },
+    "member_role": {
+      "type": "string",
+      "title": "Church role",
+      "enum": [
+        "member",
+        "volunteer",
+        "leader",
+        "pastor",
+        "admin"
+      ],
+      "enumColors": [
+        "gray",
+        "blue",
+        "purple",
+        "gold",
+        "red"
+      ],
+      "default": "member"
+    },
+    "status": {
+      "type": "string",
+      "title": "Status",
+      "enum": [
+        "active",
+        "inactive"
+      ],
+      "enumColors": [
+        "green",
+        "gray"
+      ],
+      "default": "active"
+    },
+    "joined_at": {
+      "type": "string",
+      "title": "Joined"
+    },
+    "avatar_url": {
+      "type": "string",
+      "title": "Avatar"
+    }
+  },
+  "required": [
+    "email"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "data.user_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "$or": [
+        {
+          "data.user_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

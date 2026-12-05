@@ -1,0 +1,82 @@
+import { Lock, Mail } from "lucide-react";
+import { useState } from "react";
+import { Link, useSearch } from "@tanstack/react-router";
+import { AuthLayout } from "@/components/auth/AuthLayout";
+import { AuthError, AuthLink, SubmitButton } from "@/components/auth/parts";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { supabase } from "@/lib/supabase";
+import { safeReturnTo } from "@/lib/authReturnTo";
+
+// The /login page. ?returnTo= (or the platform's ?from_url=) is where the visitor
+// goes after signing in — the login gate and the MCP consent page send people here with it.
+export function LoginPage() {
+  const returnTo = safeReturnTo();
+  const search = useSearch({ strict: false });
+  const adminPortal = String(search?.returnTo ?? returnTo).includes("/admin");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e) {
+    e.preventDefault();
+    setError("");
+    setBusy(true);
+    const { error: signInError } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+    if (signInError) {
+      setError(signInError.message || "Invalid email or password");
+      setBusy(false);
+      return;
+    }
+    // A hard redirect: the app re-initializes with the new session.
+    window.location.href = returnTo;
+  }
+
+  return (
+    <AuthLayout
+      title={adminPortal ? "Admin sign in" : "Member sign in"}
+      subtitle={adminPortal ? "Sign in to the church office." : "Sign in to continue."}
+      footer={
+        <Link to="/portal" className="text-gold hover:underline">
+          Choose a different portal
+        </Link>
+      }
+    >
+      <AuthError>{error}</AuthError>
+      <form onSubmit={submit} className="space-y-4">
+        <div className="space-y-2">
+          <Label htmlFor="login-email">Email</Label>
+          <div className="relative">
+            <Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+            <Input id="login-email" type="email" autoComplete="email" autoFocus placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} className="h-12 pl-10" required />
+          </div>
+        </div>
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <Label htmlFor="login-password">Password</Label>
+            <AuthLink to="/forgot-password" returnTo={returnTo} className="text-xs text-primary hover:underline">
+              Forgot password?
+            </AuthLink>
+          </div>
+          <div className="relative">
+            <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+            <Input id="login-password" type="password" autoComplete="current-password" placeholder="••••••••" value={password} onChange={(e) => setPassword(e.target.value)} className="h-12 pl-10" required />
+          </div>
+        </div>
+        <SubmitButton busy={busy} busyLabel="Signing in...">
+          Sign in
+        </SubmitButton>
+      </form>
+      <p className="mt-6 text-center text-sm text-muted-foreground">
+        Don't have an account?{" "}
+        <AuthLink to="/register" returnTo={returnTo}>
+          Create one
+        </AuthLink>
+      </p>
+    </AuthLayout>
+  );
+}

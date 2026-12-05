@@ -1,0 +1,106 @@
+{
+  "name": "Note",
+  "type": "object",
+  "properties": {
+    "title": {
+      "type": "string",
+      "title": "Title"
+    },
+    "type": {
+      "type": "string",
+      "title": "Type",
+      "enum": [
+        "text",
+        "voice"
+      ],
+      "enumColors": [
+        "blue",
+        "purple"
+      ],
+      "default": "text"
+    },
+    "body": {
+      "type": "string",
+      "title": "Body"
+    },
+    "audio_uri": {
+      "type": "string",
+      "title": "Audio file"
+    },
+    "duration_s": {
+      "type": "number",
+      "title": "Duration (seconds)"
+    },
+    "passage": {
+      "type": "string",
+      "title": "Bible passage"
+    },
+    "summary": {
+      "type": "string",
+      "title": "Summary"
+    },
+    "transcript": {
+      "type": "array",
+      "title": "Transcript",
+      "items": {
+        "type": "object",
+        "properties": {
+          "time": {
+            "type": "string"
+          },
+          "speaker": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "title",
+    "type"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "create": {
+      "created_by_id": "{{user.id}}"
+    },
+    "update": {
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "delete": {
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    }
+  }
+}
