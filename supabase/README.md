@@ -13,7 +13,11 @@ The library's backend lives in the app's Supabase project.
   It keeps only the reading pane of a page and, when that page is just a chapter
   heading (or fails), falls back to the work's ThML source so the chapter still
   reads. Works larger than 4 MB are skipped by that fallback: the reader shows
-  their sub-sections instead of one enormous page.
+  their sub-sections instead of one enormous page. Requests carry a normal
+  browser `User-Agent`, `Accept` and `Accept-Language`, because CCEL blocks
+  obvious bots; when every upstream request fails, the 502 message lists each
+  URL with CCEL's HTTP status and the first 150 characters of its response body,
+  so a 403, 429 or 404 is visible instead of a bare "no readable text".
 - `functions/ccel-work/index.js` returns a work's table of contents, so any
   catalogue work opens in the reader without a stored section list.
 

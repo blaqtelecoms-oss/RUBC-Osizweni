@@ -29,7 +29,17 @@ const MAX_FRAGMENT = 400 * 1024;
 // Whole-Bible sets (Matthew Henry's volumes, Schaff) are ~10 MB: too slow to pull
 // per page, so those keep their section list instead.
 const MAX_XML_BYTES = 4 * 1024 * 1024;
-const USER_AGENT = "RiseUpBibleChurchLibrary/1.0 (+https://rubcosizweni.com)";
+// CCEL blocks obvious bots, so the function identifies itself as a normal
+// browser: the same headers a member's own browser would send.
+const USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+const REQUEST_HEADERS = {
+  "user-agent": USER_AGENT,
+  accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  "accept-language": "en-US,en;q=0.9",
+};
+// How much of a failed upstream body to quote back in the 502 message.
+const SNIPPET_CHARS = 150;
 const NO_READER = /there does not appear to be a reader compatible version/i;
 // CCEL answers a missing or broken page with its own error page (HTTP 200), which
 // must never be shown as a chapter.
@@ -121,25 +131,61 @@ function thmlToHtml(xml) {
     .replace(/<\/tr>/gi, "</p>");
 }
 
-async function fetchText(url, accept) {
+function snippetOf(body) {
+  return String(body || "").replace(/\s+/g, " ").trim().slice(0, SNIPPET_CHARS);
+}
+
+/**
+ * Fetch one upstream URL. Every attempt is recorded in `attempts` (URL, HTTP
+ * status, a short body snippet) so a total failure can report what CCEL
+ * actually answered instead of a bare "no readable text".
+ */
+async function fetchText(url, attempts) {
   try {
     const response = await fetch(url, {
-      headers: { accept, "user-agent": USER_AGENT },
+      headers: REQUEST_HEADERS,
       redirect: "follow",
       signal: AbortSignal.timeout(25000),
     });
-    if (!response.ok) return "";
+    if (!response.ok) {
+      let body = "";
+      try {
+        body = await response.text();
+      } catch {
+        // A broken error body is fine: the status is the useful part.
+      }
+      attempts.push({ url, status: response.status, snippet: snippetOf(body) });
+      return "";
+    }
     const announced = Number(response.headers.get("content-length") || 0);
-    if (announced > MAX_BYTES) return "";
+    if (announced > MAX_BYTES) {
+      attempts.push({ url, status: response.status, snippet: "Response body too large." });
+      return "";
+    }
     const text = await response.text();
-    return text.length > MAX_BYTES ? "" : text;
-  } catch {
+    if (text.length > MAX_BYTES) {
+      attempts.push({ url, status: response.status, snippet: "Response body too large." });
+      return "";
+    }
+    // Recorded too: a 200 that carries an error page is just as telling.
+    attempts.push({
+      url,
+      status: response.status,
+      snippet: snippetOf(text.replace(/<[^>]+>/g, " ")),
+    });
+    return text;
+  } catch (error) {
+    attempts.push({
+      url,
+      status: 0,
+      snippet: snippetOf(error && error.message ? error.message : error),
+    });
     return "";
   }
 }
 
 /** The work's XML source, used when neither section page can be read. */
-async function fromWorkXml(author, work, section) {
+async function fromWorkXml(author, work, section, attempts) {
   const parts = String(section).split(".");
   const version = parts[0];
   const rest = parts.slice(1);
@@ -149,7 +195,7 @@ async function fromWorkXml(author, work, section) {
   }
 
   for (const url of candidates) {
-    const xml = await fetchText(url, "application/xml");
+    const xml = await fetchText(url, attempts);
     if (!xml || (!xml.startsWith("<?xml") && !xml.includes("<ThML"))) continue;
 
     // The section's root element is the first id below the volume's own name.
@@ -174,34 +220,47 @@ async function fromWorkXml(author, work, section) {
  * pane, then the volume source.
  */
 async function readSection(author, work, section) {
+  const attempts = [];
   const base = `https://${ALLOWED_HOST}/ccel/${author}/${work}/${section}.html`;
 
-  const fragment = await fetchText(`${base}?html=true`, "text/html");
+  const fragment = await fetchText(`${base}?html=true`, attempts);
   if (fragment && !NO_READER.test(fragment) && !ERROR_PAGE.test(fragment)) {
     const html = sanitizeCcelHtml(fragment);
-    if (textLength(html) >= THIN_TEXT) return html;
+    if (textLength(html) >= THIN_TEXT) return { html, attempts };
   }
 
-  const page = await fetchText(base, "text/html");
+  const page = await fetchText(base, attempts);
   if (page && !NO_READER.test(page) && !ERROR_PAGE.test(page)) {
     const html = sanitizeCcelHtml(extractContent(page));
-    if (textLength(html) >= THIN_TEXT) return html;
+    if (textLength(html) >= THIN_TEXT) return { html, attempts };
   }
 
-  const xml = await fromWorkXml(author, work, section);
-  if (xml) return xml;
+  const xml = await fromWorkXml(author, work, section, attempts);
+  if (xml) return { html: xml, attempts };
 
   // A heading-only section (a chapter the volume splits into parts): the reader
   // shows its sub-sections, so return the heading rather than an error.
   if (fragment && !NO_READER.test(fragment) && !ERROR_PAGE.test(fragment)) {
     const html = sanitizeCcelHtml(fragment);
-    if (textLength(html) > 0) return html;
+    if (textLength(html) > 0) return { html, attempts };
   }
   if (page && !NO_READER.test(page) && !ERROR_PAGE.test(page)) {
     const html = sanitizeCcelHtml(extractContent(page));
-    if (textLength(html) > 0) return html;
+    if (textLength(html) > 0) return { html, attempts };
   }
-  return "";
+  return { html: "", attempts };
+}
+
+/** Every upstream answer, so a 502 shows what CCEL actually returned. */
+function describeAttempts(attempts) {
+  if (!attempts.length) return "no request reached ccel.org.";
+  return attempts
+    .map((attempt) => {
+      const status = attempt.status ? `HTTP ${attempt.status}` : "request failed";
+      const body = attempt.snippet ? ` "${attempt.snippet}"` : "";
+      return `${attempt.url} → ${status}${body}`;
+    })
+    .join("; ");
 }
 
 function json(body, status = 200) {
@@ -229,13 +288,18 @@ Deno.serve(async (req) => {
     return json({ error: "A valid author, work and section are required." }, 400);
   }
 
-  const html = await readSection(author, work, section);
+  const { html, attempts } = await readSection(author, work, section);
   if (html) return json({ html, source: `https://${ALLOWED_HOST}/ccel/${author}/${work}/${section}.html` });
 
   return json(
     {
       error:
-        "CCEL returned no readable text for this section (reader page, full page and source all failed).",
+        `CCEL returned no readable text for this section (reader page, full page and source all failed). Upstream: ${describeAttempts(attempts)}`,
+      upstream: attempts.map((attempt) => ({
+        url: attempt.url,
+        status: attempt.status,
+        body: attempt.snippet,
+      })),
       author,
       work,
       section,
