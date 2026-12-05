@@ -1,22 +1,41 @@
 /**
- * The Gutendex catalogue of public-domain Christian books.
- * API: https://gutendex.com/books — no key, no account.
- * Catalog responses are cached in localStorage for a few hours; the text of a
- * book is cached in IndexedDB (see ./bookCache) so reopening it is instant.
+ * The Christian classics catalogue.
+ *
+ * The catalogue is built and cached by the app's own server route
+ * (src/routes/api/gutendex.js), which keeps a copy of the whole Gutendex catalogue
+ * for hours so browsing never waits on that service. The browser caches the
+ * catalogue too, then filters, searches and paginates it locally — so a category
+ * or a next page can never come back blank or fail.
+ *
+ * The text of a book is fetched through the same-origin proxy and cached in
+ * IndexedDB (see ./bookCache) so reopening it is instant.
  */
 
+import { jsPDF } from "jspdf";
 import { getCachedText, readLocal, setCachedText, writeLocal } from "./bookCache";
 
 const CATALOG_TTL = 6 * 60 * 60 * 1000;
 const BOOK_TTL = 24 * 60 * 60 * 1000;
 
-// One-tap quick filters, each combined with topic=christianity.
+// One-tap category chips. Each matches the book's subjects (and title).
 export const CLASSIC_FILTERS = [
-  { id: "all", label: "All Classics", search: "" },
-  { id: "theology", label: "Theology", search: "theology" },
-  { id: "devotional", label: "Devotional", search: "devotional" },
-  { id: "history", label: "Church History", search: "church history" },
-  { id: "biography", label: "Biography", search: "biography" },
+  { id: "all", label: "All Classics", keywords: [] },
+  { id: "theology", label: "Theology", keywords: ["theolog", "doctrine", "dogmat", "apologet"] },
+  {
+    id: "devotional",
+    label: "Devotional",
+    keywords: ["devotion", "prayer", "meditation", "christian life", "sermon", "hymn"],
+  },
+  {
+    id: "history",
+    label: "Church History",
+    keywords: ["church history", "history", "reformation", "fathers", "catholic church"],
+  },
+  {
+    id: "biography",
+    label: "Biography",
+    keywords: ["biography", "autobiograph", "memoir", "correspondence", "life and"],
+  },
 ];
 
 /** Gutendex names come as "Last, First, dates" — show "First Last". */
@@ -62,34 +81,63 @@ export function rememberBook(book) {
   writeLocal(`rubc-gutendex-book:${book.external_id}`, book);
 }
 
-function catalogKey(search, page) {
-  return `rubc-gutendex:${search.trim().toLowerCase()}:${page}`;
-}
+const CATALOG_KEY = "rubc-classics-catalogue";
 
-export async function fetchCatalog({ search = "", page = 1 } = {}) {
-  const key = catalogKey(search, page);
-  const cached = readLocal(key, CATALOG_TTL);
-  if (cached) return cached;
+/** The whole catalogue, from the server's cached copy (browser-cached for hours). */
+export async function fetchCatalogue({ force = false } = {}) {
+  if (!force) {
+    const cached = readLocal(CATALOG_KEY, CATALOG_TTL);
+    if (cached?.books?.length) return cached;
+  }
 
-  // Through the app's own route: Gutendex is not reliably CORS-friendly.
-  const params = new URLSearchParams({ topic: "christianity" });
-  if (search.trim()) params.set("search", search.trim());
-  if (page > 1) params.set("page", String(page));
-
-  const response = await fetch(`/api/gutendex?${params.toString()}`, {
+  const response = await fetch("/api/gutendex?catalog=1", {
     headers: { accept: "application/json" },
   });
-  if (!response.ok) throw new Error(`The classics catalogue responded ${response.status}.`);
-  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(
+      response.status === 502
+        ? "The classics catalogue is busy right now. Please try again in a moment."
+        : `The classics catalogue responded ${response.status}.`,
+    );
+  }
 
-  const result = {
-    count: data.count || 0,
-    next: data.next || null,
-    previous: data.previous || null,
-    books: (data.results || []).map(normalizeBook),
-  };
-  writeLocal(key, result);
+  const data = await response.json();
+  const seen = new Set();
+  const books = [];
+  for (const book of data.books || []) {
+    const normalized = normalizeBook(book);
+    if (seen.has(normalized.external_id)) continue;
+    seen.add(normalized.external_id);
+    books.push(normalized);
+  }
+  if (!books.length) throw new Error("The classics catalogue came back empty.");
+
+  const result = { books, source: data.source || "gutendex", saved: Date.now() };
+  writeLocal(CATALOG_KEY, result);
   return result;
+}
+
+function haystack(book) {
+  return [book.title, book.author, ...(book.subjects || [])].join(" ").toLowerCase();
+}
+
+/** Filter the catalogue by category chip and free-text search — all local. */
+export function filterClassics(books, { filter = "all", query = "" } = {}) {
+  const category = CLASSIC_FILTERS.find((option) => option.id === filter);
+  const keywords = category?.keywords || [];
+  const words = String(query || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+
+  return books.filter((book) => {
+    const text = haystack(book);
+    if (keywords.length && !keywords.some((keyword) => text.includes(keyword))) return false;
+    return words.every((word) => text.includes(word));
+  });
+}
+
+/** Kept for callers that only need the first match for a search phrase. */
+export async function fetchCatalog({ search = "" } = {}) {
+  const { books } = await fetchCatalogue();
+  return { books: filterClassics(books, { query: search }) };
 }
 
 /**
@@ -126,18 +174,58 @@ export async function fetchClassicBook(id, fallback = null) {
   }
 }
 
-/** Save a book's plain text to the member's device. */
-export function downloadText(title, author, text) {
-  const name = [title, author].filter(Boolean).join(" — ").replace(/[\\/:*?"<>|]+/g, " ").trim();
-  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${name || "book"}.txt`;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+function safeFileName(title) {
+  return String(title || "book")
+    .replace(/[\\/:*?"<>|]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 90);
+}
+
+/** Save a book's text to the member's device as a PDF. */
+export function downloadPdf(title, author, text) {
+  const doc = new jsPDF({ unit: "pt", format: "a4" });
+  const margin = 56;
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const usable = pageWidth - margin * 2;
+  const lineHeight = 15;
+  let y = margin;
+
+  doc.setFont("times", "bold");
+  doc.setFontSize(20);
+  const heading = doc.splitTextToSize(String(title || "Untitled"), usable);
+  doc.text(heading, margin, y);
+  y += heading.length * 24 + 4;
+
+  if (author) {
+    doc.setFont("times", "italic");
+    doc.setFontSize(12);
+    doc.text(String(author), margin, y);
+    y += 24;
+  }
+
+  doc.setFont("times", "normal");
+  doc.setFontSize(11.5);
+
+  const paragraphs = String(text || "").split(/\n{2,}/);
+  for (const paragraph of paragraphs) {
+    const block = paragraph.trim();
+    if (!block) continue;
+
+    const lines = doc.splitTextToSize(block, usable);
+    for (const line of lines) {
+      if (y > pageHeight - margin) {
+        doc.addPage();
+        y = margin;
+      }
+      doc.text(line, margin, y);
+      y += lineHeight;
+    }
+    y += 6; // a little air between paragraphs
+  }
+
+  doc.save(`${safeFileName(title)}.pdf`);
 }
 
 function htmlToText(html) {

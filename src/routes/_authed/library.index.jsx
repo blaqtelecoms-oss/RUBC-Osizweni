@@ -20,7 +20,9 @@ import {
 } from "@/components/library/ContinueReading";
 import { supabase } from "@/lib/supabase";
 import { listReadingProgress, toggleBookmark } from "@/lib/readingProgress";
-import { CLASSIC_FILTERS, fetchCatalog, rememberBook } from "@/lib/gutendex";
+import { CLASSIC_FILTERS, fetchCatalogue, filterClassics, rememberBook } from "@/lib/gutendex";
+
+const PAGE_SIZE = 24;
 
 export const Route = createFileRoute("/_authed/library/")({
   head: () => ({ meta: [{ title: "Library — Rise-Up Bible Church" }] }),
@@ -70,10 +72,9 @@ function LibraryPage() {
   // Christian classics
   const [filter, setFilter] = useState("all");
   const [page, setPage] = useState(1);
-  const [catalog, setCatalog] = useState(null);
+  const [catalogue, setCatalogue] = useState([]);
   const [classicsState, setClassicsState] = useState("loading");
   const [classicsError, setClassicsError] = useState(null);
-  const [reloadKey, setReloadKey] = useState(0);
 
   const progressMap = useMemo(() => {
     const map = {};
@@ -114,33 +115,38 @@ function LibraryPage() {
     loadChurch();
   }, [loadChurch]);
 
-  const filterSearch = CLASSIC_FILTERS.find((f) => f.id === filter)?.search || "";
-  const effectiveSearch = [filterSearch, debouncedQuery.trim()].filter(Boolean).join(" ");
-
-  // Any new search resets the catalogue to its first page.
-  useEffect(() => {
-    setPage(1);
-  }, [effectiveSearch]);
-
-  useEffect(() => {
-    let alive = true;
+  // The whole catalogue is fetched once and then searched, filtered and paged here,
+  // so a category or a next page never waits on — or fails with — the catalogue API.
+  const loadClassics = useCallback(async (force = false) => {
     setClassicsState("loading");
     setClassicsError(null);
-    fetchCatalog({ search: effectiveSearch, page })
-      .then((result) => {
-        if (!alive) return;
-        setCatalog(result);
-        setClassicsState("ready");
-      })
-      .catch((error) => {
-        if (!alive) return;
-        setClassicsError(error.message);
-        setClassicsState("error");
-      });
-    return () => {
-      alive = false;
-    };
-  }, [effectiveSearch, page, reloadKey]);
+    try {
+      const result = await fetchCatalogue({ force });
+      setCatalogue(result.books);
+      setClassicsState("ready");
+    } catch (error) {
+      setClassicsError(error.message || "The classics catalogue could not be reached.");
+      setClassicsState("error");
+    }
+  }, []);
+
+  useEffect(() => {
+    loadClassics();
+  }, [loadClassics]);
+
+  const classics = useMemo(
+    () => filterClassics(catalogue, { filter, query: debouncedQuery }),
+    [catalogue, filter, debouncedQuery],
+  );
+
+  // Any new search or category resets the list to its first page.
+  useEffect(() => {
+    setPage(1);
+  }, [filter, debouncedQuery]);
+
+  const pageCount = Math.max(1, Math.ceil(classics.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const pageBooks = classics.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
   const save = async (book) => {
     const key = progressKey(book.source, book.book_id);
@@ -338,12 +344,12 @@ function LibraryPage() {
               title="The classics didn’t load"
               hint={classicsError}
               action={
-                <button type="button" className="pill-btn mt-2" onClick={() => setReloadKey((k) => k + 1)}>
+                <button type="button" className="pill-btn mt-2" onClick={() => loadClassics(true)}>
                   Try again
                 </button>
               }
             />
-          ) : !catalog || catalog.books.length === 0 ? (
+          ) : classics.length === 0 ? (
             <EmptyState
               icon={BookOpen}
               title="No classics match that search"
@@ -352,7 +358,7 @@ function LibraryPage() {
           ) : (
             <>
               <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
-                {catalog.books.map((book) => {
+                {pageBooks.map((book) => {
                   const saved = !!progressMap[progressKey("gutendex", book.external_id)]?.is_bookmarked;
                   return (
                     <div key={book.external_id} className="glass group relative overflow-hidden p-3">
@@ -392,23 +398,23 @@ function LibraryPage() {
                 })}
               </div>
 
-              <div className="mt-5 flex items-center justify-between">
+              <div className="mt-5 flex items-center justify-between gap-2">
                 <button
                   type="button"
                   className="pill-btn disabled:opacity-40"
-                  disabled={!catalog.previous}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  disabled={currentPage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, Math.min(p, pageCount) - 1))}
                 >
                   <ChevronLeft className="h-4 w-4" aria-hidden="true" /> Previous
                 </button>
                 <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-mu">
-                  Page {page} · {catalog.count.toLocaleString("en-ZA")} books
+                  Page {currentPage} of {pageCount} · {classics.length.toLocaleString("en-ZA")} books
                 </span>
                 <button
                   type="button"
                   className="pill-btn disabled:opacity-40"
-                  disabled={!catalog.next}
-                  onClick={() => setPage((p) => p + 1)}
+                  disabled={currentPage >= pageCount}
+                  onClick={() => setPage((p) => Math.min(pageCount, Math.min(p, pageCount) + 1))}
                 >
                   Next <ChevronRight className="h-4 w-4" aria-hidden="true" />
                 </button>

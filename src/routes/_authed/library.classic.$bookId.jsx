@@ -14,7 +14,7 @@ import { toast } from "sonner";
 import EmptyState from "@/components/shell/EmptyState";
 import BookCover from "@/components/library/BookCover";
 import { supabase } from "@/lib/supabase";
-import { downloadText, fetchBookText, fetchClassicBook, paginateText } from "@/lib/gutendex";
+import { downloadPdf, fetchBookText, fetchClassicBook, paginateText } from "@/lib/gutendex";
 import { getReadingProgress, saveReadingProgress } from "@/lib/readingProgress";
 
 export const Route = createFileRoute("/_authed/library/classic/$bookId")({
@@ -168,8 +168,8 @@ function ClassicReader() {
 
   const onDownload = () => {
     if (!book || !fullText) return;
-    downloadText(book.title, book.author, fullText);
-    toast("Saved to your device");
+    downloadPdf(book.title, book.author, fullText);
+    toast("PDF saved to your device");
   };
 
   const onBookmark = async () => {
