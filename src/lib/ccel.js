@@ -9,10 +9,18 @@
  */
 
 import { jsPDF } from "jspdf";
-import { readLocal, writeLocal } from "./bookCache";
+import { localKeys, readLocal, removeLocal, writeLocal } from "./bookCache";
 import { ccelHtmlToText, sanitizeCcelHtml } from "./ccelHtml";
 
 const SECTION_TTL = 30 * 24 * 60 * 60 * 1000;
+// Bumped whenever cached sections could hold something the reader must not show:
+// older entries are dropped on the next open instead of being read back.
+const SECTION_CACHE_VERSION = "v3";
+const SECTION_CACHE_PREFIX = "rubc-ccel-section:";
+// A cached value that is really CCEL's own error page (or one of our failures)
+// must never be rendered as a chapter.
+const CACHED_ERROR =
+  /Error\s*-\s*Christian Classics Ethereal Library|There does not appear to be a reader compatible version|That section could not be loaded|CCEL responded \d+/i;
 const memoryCache = new Map();
 
 /**
@@ -94,7 +102,22 @@ export function bookLink(book, progress = null) {
 }
 
 function sectionCacheKey(author, work, section) {
-  return `rubc-ccel-section:v2:${author}/${work}/${section.slug}`;
+  return `${SECTION_CACHE_PREFIX}${SECTION_CACHE_VERSION}:${author}/${work}/${section.slug}`;
+}
+
+/**
+ * Drop cached sections that can't be trusted: entries from an older cache
+ * version and any entry that is really an error page. Runs once when the reader
+ * opens, so a bad cache never keeps a book closed.
+ */
+export function pruneCachedSections() {
+  for (const key of localKeys(SECTION_CACHE_PREFIX)) {
+    if (!key.startsWith(`${SECTION_CACHE_PREFIX}${SECTION_CACHE_VERSION}:`)) {
+      removeLocal(key);
+      continue;
+    }
+    if (CACHED_ERROR.test(String(readLocal(key) || ""))) removeLocal(key);
+  }
 }
 
 /** The Supabase Edge Function that fronts CCEL for the browser. */
@@ -139,11 +162,20 @@ export async function fetchCcelWork(authorSlug, workSlug) {
   let response;
   try {
     response = await fetch(url, { headers });
-  } catch {
-    throw new Error("CCEL could not be reached. Check your connection and try again.");
+  } catch (cause) {
+    throw new Error(
+      `CCEL could not be reached (${cause?.message || "network error"}). Check your connection and try again.`,
+    );
   }
   if (!response.ok) {
-    throw new Error(`CCEL responded ${response.status}. Please try again in a moment.`);
+    let detail = "";
+    try {
+      const body = await response.json();
+      if (body?.error) detail = `: ${body.error}`;
+    } catch {
+      // Keep the status alone when the body isn't JSON.
+    }
+    throw new Error(`CCEL responded ${response.status}${detail}`);
   }
 
   const data = await response.json();
@@ -195,11 +227,12 @@ export async function fetchCcelSection(book, section, edition = null) {
   const key = sectionCacheKey(author, work, section);
   if (memoryCache.has(key)) return memoryCache.get(key);
   const cached = readLocal(key, SECTION_TTL);
-  if (cached) {
+  if (cached && !CACHED_ERROR.test(String(cached))) {
     const html = sanitizeCcelHtml(cached);
     memoryCache.set(key, html);
     return html;
   }
+  if (cached) removeLocal(key);
 
   const { url, headers } = functionsEndpoint("fetch-ccel-section", {
     author,
@@ -210,18 +243,24 @@ export async function fetchCcelSection(book, section, edition = null) {
   let response;
   try {
     response = await fetch(url, { headers });
-  } catch {
-    throw new Error("CCEL could not be reached. Check your connection and try again.");
+  } catch (cause) {
+    const error = new Error(
+      `CCEL could not be reached (${cause?.message || "network error"}). Check your connection and try again.`,
+    );
+    error.status = 0;
+    throw error;
   }
   if (!response.ok) {
-    let message = `CCEL responded ${response.status}. Please try again in a moment.`;
+    let detail = "";
     try {
       const body = await response.json();
-      if (body?.error) message = body.error;
+      if (body?.error) detail = `: ${body.error}`;
     } catch {
-      // Keep the status message.
+      // A non-JSON body (a proxy or gateway error page) still gets the status.
     }
-    throw new Error(message);
+    const error = new Error(`CCEL responded ${response.status}${detail}`);
+    error.status = response.status;
+    throw error;
   }
 
   const data = await response.json();

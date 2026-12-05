@@ -22,6 +22,7 @@ import {
   downloadSectionPdf,
   fetchCcelSection,
   fetchCcelWork,
+  pruneCachedSections,
   sectionIndexFor,
   sectionProgress,
 } from "@/lib/ccel";
@@ -102,6 +103,8 @@ function CcelReader() {
 
   useEffect(() => {
     let alive = true;
+    // A cached error from an earlier version must not keep the book closed.
+    pruneCachedSections();
     setState("loading");
     setError(null);
     setBook(null);

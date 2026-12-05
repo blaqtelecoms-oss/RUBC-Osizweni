@@ -25,6 +25,30 @@ export function readLocal(key, ttlMs) {
   }
 }
 
+export function removeLocal(key) {
+  if (!hasWindow()) return;
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Storage blocked — nothing to clean.
+  }
+}
+
+/** Every cache key currently stored that starts with `prefix`. */
+export function localKeys(prefix) {
+  if (!hasWindow()) return [];
+  try {
+    const keys = [];
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index);
+      if (key && key.startsWith(prefix)) keys.push(key);
+    }
+    return keys;
+  } catch {
+    return [];
+  }
+}
+
 export function writeLocal(key, value) {
   if (!hasWindow()) return;
   try {

@@ -207,7 +207,12 @@ async function readSection(author, work, section) {
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...CORS, "content-type": "application/json; charset=utf-8" },
+    headers: {
+      ...CORS,
+      "content-type": "application/json; charset=utf-8",
+      // A failure must never be cached and replayed as the chapter's text.
+      "cache-control": status >= 400 ? "no-store" : "public, max-age=86400",
+    },
   });
 }
 
@@ -227,5 +232,14 @@ Deno.serve(async (req) => {
   const html = await readSection(author, work, section);
   if (html) return json({ html, source: `https://${ALLOWED_HOST}/ccel/${author}/${work}/${section}.html` });
 
-  return json({ error: "That section could not be loaded from CCEL." }, 502);
+  return json(
+    {
+      error:
+        "CCEL returned no readable text for this section (reader page, full page and source all failed).",
+      author,
+      work,
+      section,
+    },
+    502,
+  );
 });
