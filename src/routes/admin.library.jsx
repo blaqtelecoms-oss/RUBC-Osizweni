@@ -1,27 +1,41 @@
 import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { BookOpen, Check, Eye, EyeOff, Plus, Trash2, Upload } from "lucide-react";
+import { BookOpen, Check, Plus, Star, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import PageTitle from "@/components/shell/PageTitle";
 import EmptyState from "@/components/shell/EmptyState";
 import Drawer from "@/components/admin/Drawer";
-import { base44 } from "@/api/base44Client";
+import { supabase } from "@/lib/supabase";
 
 export const Route = createFileRoute("/admin/library")({
   head: () => ({ meta: [{ title: "Library admin — Rise-Up Bible Church" }] }),
-  component: AdminLibrary
+  component: AdminLibrary,
 });
 
-const CATEGORIES = ["Books", "Commentaries", "Devotionals"];
+const CATEGORIES = ["Study Guide", "Books", "Commentaries", "Devotionals"];
 const BLANK = {
   title: "",
   author: "",
-  category: "Books",
+  category: "Study Guide",
   description: "",
   file_url: "",
   cover_url: "",
-  published: true
+  is_featured: false,
 };
+
+async function uploadToLibrary(file) {
+  const { data: auth } = await supabase.auth.getUser();
+  if (!auth?.user) throw new Error("Sign in to upload files.");
+  const safeName = String(file.name || "file").replace(/[^a-zA-Z0-9._-]/g, "-");
+  const path = `${auth.user.id}/${Date.now()}-${safeName}`;
+  const { error } = await supabase.storage.from("library-files").upload(path, file, {
+    contentType: file.type || undefined,
+    upsert: false,
+  });
+  if (error) throw error;
+  const { data } = supabase.storage.from("library-files").getPublicUrl(path);
+  return data.publicUrl;
+}
 
 function AdminLibrary() {
   const [items, setItems] = useState([]);
@@ -35,14 +49,18 @@ function AdminLibrary() {
 
   const load = async () => {
     setError(null);
-    try {
-      const result = await base44.entities.LibraryItem.list({ sort: "-created_date", limit: 200 });
-      setItems(result.items || []);
-      setState("ready");
-    } catch (err) {
-      setError(err?.message || "Could not load the library.");
+    const { data, error: loadError } = await supabase
+      .from("church_library_books")
+      .select("*")
+      .order("is_featured", { ascending: false })
+      .order("created_at", { ascending: false });
+    if (loadError) {
+      setError(loadError.message);
       setState("error");
+      return;
     }
+    setItems(data || []);
+    setState("ready");
   };
 
   useEffect(() => {
@@ -53,8 +71,8 @@ function AdminLibrary() {
     if (!file) return;
     setUploading(label);
     try {
-      const { file_url } = await base44.integrations.Core.UploadPublicFile({ file });
-      setForm((current) => ({ ...current, [field]: file_url }));
+      const url = await uploadToLibrary(file);
+      setForm((current) => ({ ...current, [field]: url }));
       toast(`${label} uploaded`);
     } catch {
       toast(`The ${label.toLowerCase()} couldn’t be uploaded.`);
@@ -69,53 +87,59 @@ function AdminLibrary() {
       toast("Add a title first.");
       return;
     }
+    if (!form.file_url) {
+      toast("Upload the book file first.");
+      return;
+    }
     setBusy(true);
     const payload = {
       ...form,
       title: form.title.trim(),
-      author: form.author.trim(),
-      category: form.category.trim() || "Books"
+      author: form.author.trim() || "Rise-Up Bible Church",
+      category: form.category.trim() || "Study Guide",
     };
-    try {
-      if (editingId) {
-        await base44.entities.LibraryItem.update(editingId, payload);
-        toast("Book updated");
-      } else {
-        await base44.entities.LibraryItem.create(payload);
-        toast(payload.published ? "Published to the member library" : "Saved as a draft");
-      }
-      setOpen(false);
-      setForm(BLANK);
-      setEditingId(null);
-      load();
-    } catch {
+    const { error: saveError } = editingId
+      ? await supabase.from("church_library_books").update(payload).eq("id", editingId)
+      : await supabase.from("church_library_books").insert(payload);
+
+    if (saveError) {
       toast("The book couldn’t be saved.");
-    } finally {
       setBusy(false);
+      return;
     }
+    toast(editingId ? "Book updated" : "Published to the member library");
+    setOpen(false);
+    setForm(BLANK);
+    setEditingId(null);
+    setBusy(false);
+    load();
   };
 
-  const togglePublish = async (item) => {
-    try {
-      await base44.entities.LibraryItem.update(item.id, { published: !item.published });
-      toast(item.published ? "Unpublished" : "Published to the member library", {
-        description: item.title
-      });
-      load();
-    } catch {
-      toast("Couldn’t change that visibility.");
+  const toggleFeatured = async (item) => {
+    const { error: featureError } = await supabase
+      .from("church_library_books")
+      .update({ is_featured: !item.is_featured })
+      .eq("id", item.id);
+    if (featureError) {
+      toast("Couldn’t change that book.");
+      return;
     }
+    toast(item.is_featured ? "Removed from the home feature" : "Featured on the member home");
+    load();
   };
 
   const remove = async (item) => {
     if (!window.confirm(`Delete “${item.title}”?`)) return;
-    try {
-      await base44.entities.LibraryItem.delete(item.id);
-      toast("Book deleted");
-      load();
-    } catch {
+    const { error: deleteError } = await supabase
+      .from("church_library_books")
+      .delete()
+      .eq("id", item.id);
+    if (deleteError) {
       toast("Couldn’t delete that book.");
+      return;
     }
+    toast("Book deleted");
+    load();
   };
 
   const startEdit = (item) => {
@@ -123,11 +147,11 @@ function AdminLibrary() {
     setForm({
       title: item.title || "",
       author: item.author || "",
-      category: item.category || "Books",
+      category: item.category || "Study Guide",
       description: item.description || "",
       file_url: item.file_url || "",
       cover_url: item.cover_url || "",
-      published: item.published !== false
+      is_featured: !!item.is_featured,
     });
     setOpen(true);
   };
@@ -139,104 +163,92 @@ function AdminLibrary() {
         title="Library"
         subtitle="Uploads appear in the members’ library"
         actions={
-        <button
-          type="button"
-          onClick={() => {
-            setForm(BLANK);
-            setEditingId(null);
-            setOpen(true);
-          }}
-          className="pill-btn !border-gold !text-gold">
-          
+          <button
+            type="button"
+            onClick={() => {
+              setForm(BLANK);
+              setEditingId(null);
+              setOpen(true);
+            }}
+            className="pill-btn !border-gold !text-gold"
+          >
             <Plus className="h-4 w-4" aria-hidden="true" /> Add book
           </button>
-        } />
-      
+        }
+      />
 
-      {state === "loading" ?
-      <div className="space-y-2.5">
-          {[0, 1, 2].map((i) =>
-        <div key={i} className="h-[72px] animate-pulse rounded-[22px] bg-[rgba(25,21,16,0.05)]" />
-        )}
-        </div> :
-      state === "error" ?
-      <EmptyState
-        icon={BookOpen}
-        title="The library didn’t load"
-        hint={error}
-        action={
-        <button type="button" className="pill-btn mt-2" onClick={load}>
+      {state === "loading" ? (
+        <div className="space-y-2.5">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-[72px] animate-pulse rounded-[22px] bg-[rgba(25,21,16,0.05)]" />
+          ))}
+        </div>
+      ) : state === "error" ? (
+        <EmptyState
+          icon={BookOpen}
+          title="The library didn’t load"
+          hint={error}
+          action={
+            <button type="button" className="pill-btn mt-2" onClick={load}>
               Try again
             </button>
-        } /> :
-
-      items.length === 0 ?
-      <EmptyState
-        icon={BookOpen}
-        title="No books yet"
-        hint="Upload the first book, commentary or devotional for the church family."
-        action={
-        <button type="button" className="pill-btn mt-2" onClick={() => setOpen(true)}>
+          }
+        />
+      ) : items.length === 0 ? (
+        <EmptyState
+          icon={BookOpen}
+          title="No books yet"
+          hint="Upload the first study guide, commentary or devotional for the church family."
+          action={
+            <button type="button" className="pill-btn mt-2" onClick={() => setOpen(true)}>
               Add book
             </button>
-        } /> :
-
-
-      <div className="space-y-2.5">
-          {items.map((item) =>
-        <div key={item.id} className="glass-row">
+          }
+        />
+      ) : (
+        <div className="space-y-2.5">
+          {items.map((item) => (
+            <div key={item.id} className="glass-row">
               <span className="h-12 w-9 flex-none overflow-hidden rounded-[8px] bg-gradient-to-br from-[#e0ad55] to-[#5e3210]">
-                {item.cover_url ?
-            <img src={item.cover_url} alt="" className="h-full w-full object-cover" /> :
-            null}
+                {item.cover_url ? <img src={item.cover_url} alt="" className="h-full w-full object-cover" /> : null}
               </span>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[12.5px] font-semibold text-[hsl(var(--foreground))]">{item.title}</p>
                 <p className="truncate text-[11px] text-mu">
-                  {item.author || "No author"} · {item.category || "Book"}
+                  {item.author || "No author"} · {item.category || "Study Guide"}
                 </p>
               </div>
-              <span className={`tag ${item.published ? "" : "!bg-[rgba(25,21,16,0.07)] !text-mu"}`}>
-                {item.published ? "Published" : "Draft"}
-              </span>
+              {item.is_featured ? <span className="tag">Featured</span> : null}
               <button
-            type="button"
-            onClick={() => startEdit(item)}
-            className="icon-btn h-9 w-9"
-            aria-label={`Edit ${item.title}`}>
-            
+                type="button"
+                onClick={() => startEdit(item)}
+                className="icon-btn h-9 w-9"
+                aria-label={`Edit ${item.title}`}
+              >
                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
               <button
-            type="button"
-            onClick={() => togglePublish(item)}
-            className="icon-btn h-9 w-9"
-            aria-label={item.published ? `Unpublish ${item.title}` : `Publish ${item.title}`}>
-            
-                {item.published ?
-            <EyeOff className="h-3.5 w-3.5" aria-hidden="true" /> :
-
-            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-            }
+                type="button"
+                onClick={() => toggleFeatured(item)}
+                className="icon-btn h-9 w-9"
+                aria-label={item.is_featured ? `Unfeature ${item.title}` : `Feature ${item.title}`}
+              >
+                <Star className={`h-3.5 w-3.5 ${item.is_featured ? "fill-current text-gold" : ""}`} aria-hidden="true" />
               </button>
               <button
-            type="button"
-            onClick={() => remove(item)}
-            className="icon-btn h-9 w-9"
-            aria-label={`Delete ${item.title}`}>
-            
+                type="button"
+                onClick={() => remove(item)}
+                className="icon-btn h-9 w-9"
+                aria-label={`Delete ${item.title}`}
+              >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>
-        )}
+          ))}
         </div>
-      }
+      )}
 
-      <Drawer
-        open={open}
-        onClose={() => setOpen(false)}
-        title={editingId ? "Edit book" : "Add a book"}>
-        
+      <Drawer open={open} onClose={() => setOpen(false)} title={editingId ? "Edit book" : "Add a book"}>
         <form onSubmit={save} className="space-y-3">
           <div>
             <label htmlFor="lib-title" className="mb-1.5 block text-[11px] text-mu">
@@ -247,8 +259,8 @@ function AdminLibrary() {
               value={form.title}
               onChange={(e) => setForm({ ...form, title: e.target.value })}
               className="ph-input"
-              required />
-            
+              required
+            />
           </div>
           <div>
             <label htmlFor="lib-author" className="mb-1.5 block text-[11px] text-mu">
@@ -258,8 +270,8 @@ function AdminLibrary() {
               id="lib-author"
               value={form.author}
               onChange={(e) => setForm({ ...form, author: e.target.value })}
-              className="ph-input" />
-            
+              className="ph-input"
+            />
           </div>
           <div>
             <label htmlFor="lib-category" className="mb-1.5 block text-[11px] text-mu">
@@ -270,12 +282,12 @@ function AdminLibrary() {
               list="lib-categories"
               value={form.category}
               onChange={(e) => setForm({ ...form, category: e.target.value })}
-              className="ph-input" />
-            
+              className="ph-input"
+            />
             <datalist id="lib-categories">
-              {CATEGORIES.map((c) =>
-              <option key={c} value={c} />
-              )}
+              {CATEGORIES.map((c) => (
+                <option key={c} value={c} />
+              ))}
             </datalist>
           </div>
           <div>
@@ -287,27 +299,23 @@ function AdminLibrary() {
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
               rows={3}
-              className="ph-input resize-y" />
-            
+              className="ph-input resize-y"
+            />
           </div>
 
           <div>
-            <span className="mb-1.5 block text-[11px] text-mu">
-              Book file (PDF, EPUB or DOCX)
-            </span>
+            <span className="mb-1.5 block text-[11px] text-mu">Book file (PDF or text)</span>
             <label className="pill-btn w-full cursor-pointer">
               <Upload className="h-4 w-4" aria-hidden="true" />
               {uploading === "Book file" ? "Uploading…" : form.file_url ? "Replace file" : "Upload a file"}
               <input
                 type="file"
-                accept=".pdf,.epub,.docx,.doc"
+                accept=".pdf,.txt,.epub,.docx,.doc"
                 className="hidden"
-                onChange={(e) => uploadFile(e.target.files?.[0], "file_url", "Book file")} />
-              
+                onChange={(e) => uploadFile(e.target.files?.[0], "file_url", "Book file")}
+              />
             </label>
-            {form.file_url ?
-            <p className="mt-1 truncate text-[10.5px] text-mu">{form.file_url}</p> :
-            null}
+            {form.file_url ? <p className="mt-1 truncate text-[10.5px] text-mu">{form.file_url}</p> : null}
           </div>
 
           <div>
@@ -319,29 +327,30 @@ function AdminLibrary() {
                 type="file"
                 accept="image/*"
                 className="hidden"
-                onChange={(e) => uploadFile(e.target.files?.[0], "cover_url", "Cover image")} />
-              
+                onChange={(e) => uploadFile(e.target.files?.[0], "cover_url", "Cover image")}
+              />
             </label>
           </div>
 
           <label className="flex items-center gap-3 rounded-[16px] border border-[var(--ln)] px-3 py-2.5">
             <input
               type="checkbox"
-              checked={form.published}
-              onChange={(e) => setForm({ ...form, published: e.target.checked })}
-              className="h-4 w-4 accent-[#e0ad55]" />
-            
-            <span className="text-[12px] text-[hsl(var(--foreground))]">Publish to the member library</span>
+              checked={form.is_featured}
+              onChange={(e) => setForm({ ...form, is_featured: e.target.checked })}
+              className="h-4 w-4 accent-[#e0ad55]"
+            />
+            <span className="text-[12px] text-[hsl(var(--foreground))]">Feature on the member home</span>
           </label>
 
           <button type="submit" disabled={busy || !!uploading} className="btn-primary">
-            {busy ? "Saving…" : form.published ? "Publish book" : "Save draft"}
+            {busy ? "Saving…" : editingId ? "Save changes" : "Publish book"}
           </button>
           <p className="text-[10.5px] leading-relaxed text-mu">
-            Files are stored publicly so members can open them from the library.
+            Files are stored publicly in the library-files bucket so members can open them from the
+            library.
           </p>
         </form>
       </Drawer>
-    </div>);
-
+    </div>
+  );
 }

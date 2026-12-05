@@ -13,7 +13,6 @@ import {
   MoreHorizontal,
   NotebookPen,
   PlayCircle,
-  ShieldCheck,
   UserRound,
   Users,
   Video,
@@ -113,7 +112,6 @@ export default function AppShell({ children }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const isAdminSection = pathname.startsWith("/admin");
-  const isAdmin = user?.role === "admin";
   const hideTabs = pathname.startsWith("/notes/");
   const isOnboarding = pathname === "/onboarding";
 
@@ -136,12 +134,6 @@ export default function AppShell({ children }) {
     await base44.auth.logout(`${window.location.origin}/portal`);
     navigate({ to: "/portal" });
   }
-
-  const partner = isAdminSection
-    ? { to: isAdmin ? "/home" : "/portal", label: "Members app" }
-    : isAdmin
-      ? { to: "/admin", label: "Church office" }
-      : null;
 
   return (
     <div className="relative min-h-[100dvh] w-full">
@@ -166,14 +158,6 @@ export default function AppShell({ children }) {
               <NavLink key={item.to} item={item} active={isActive(pathname, item.to)} />
             ))}
           </div>
-          {partner ? (
-            <div className="mt-6">
-              <div className="mb-2 px-3.5 text-[8.5px] font-semibold uppercase tracking-[0.3em] text-[#7a7a7a]">
-                Switch
-              </div>
-              <NavLink item={{ ...partner, icon: ShieldCheck }} active={false} />
-            </div>
-          ) : null}
         </nav>
 
         <div className="border-t border-white/[0.08] p-3">

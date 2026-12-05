@@ -6,7 +6,8 @@ import EmptyState from "@/components/shell/EmptyState";
 import SectionHead from "@/components/shell/SectionHead";
 import VerseHero from "@/components/member/VerseHero";
 import UserAvatar from "@/components/member/UserAvatar";
-import QuickActions, { ContinueReadingRow, SearchField } from "@/components/member/QuickActions";
+import QuickActions, { SearchField } from "@/components/member/QuickActions";
+import { HomeContinueReading } from "@/components/library/ContinueReading";
 import { useAuth } from "@/lib/AuthContext";
 import { displayName, firstName, useMemberProfile } from "@/lib/memberProfile";
 import { useList } from "@/lib/useList";
@@ -215,7 +216,7 @@ function MemberHome() {
             </Link>
           } />
         
-        <ContinueReadingRow item={library.items[0]} loading={library.loading} />
+        <HomeContinueReading />
 
         <SectionHead
           label="This week"

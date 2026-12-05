@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowLeft, BookOpen, Download, FileText } from "lucide-react";
+import { ArrowLeft, Bookmark, BookOpen, Download, FileText } from "lucide-react";
+import { toast } from "sonner";
 import EmptyState from "@/components/shell/EmptyState";
-import { base44 } from "@/api/base44Client";
-import { fmtDate } from "@/lib/format";
+import BookCover from "@/components/library/BookCover";
+import { supabase } from "@/lib/supabase";
+import { getReadingProgress, saveReadingProgress } from "@/lib/readingProgress";
 
 export const Route = createFileRoute("/_authed/library/$itemId")({
   component: LibraryReader,
@@ -13,23 +15,85 @@ function LibraryReader() {
   const { itemId } = Route.useParams();
   const [item, setItem] = useState(null);
   const [state, setState] = useState("loading");
+  const [saved, setSaved] = useState(false);
 
   useEffect(() => {
     let alive = true;
-    base44.entities.LibraryItem.get(itemId)
-      .then((record) => {
-        if (alive) {
-          setItem(record);
-          setState("ready");
-        }
-      })
-      .catch((error) => {
-        if (alive) setState(error?.status === 404 ? "missing" : "error");
-      });
+    setState("loading");
+
+    (async () => {
+      const { data, error } = await supabase
+        .from("church_library_books")
+        .select("*")
+        .eq("id", itemId)
+        .maybeSingle();
+
+      if (!alive) return;
+      if (error) {
+        setState("error");
+        return;
+      }
+      if (!data) {
+        setState("missing");
+        return;
+      }
+      setItem(data);
+      setState("ready");
+
+      // Opening a church resource records it in the member's reading list.
+      try {
+        const progress = await getReadingProgress(supabase, "church", itemId);
+        if (!alive) return;
+        setSaved(!!progress?.is_bookmarked);
+        await saveReadingProgress(
+          supabase,
+          {
+            source: "church",
+            book_id: itemId,
+            title: data.title,
+            author: data.author,
+            cover_url: data.cover_url,
+            read_url: data.file_url,
+          },
+          {
+            current_page: progress?.current_page || 1,
+            total_pages: progress?.total_pages || 1,
+            progress_percent: progress?.progress_percent || 1,
+          },
+        );
+      } catch {
+        // Tracking is optional; the document still opens.
+      }
+    })();
+
     return () => {
       alive = false;
     };
   }, [itemId]);
+
+  const onBookmark = async () => {
+    if (!item) return;
+    const next = !saved;
+    setSaved(next);
+    try {
+      await saveReadingProgress(
+        supabase,
+        {
+          source: "church",
+          book_id: item.id,
+          title: item.title,
+          author: item.author,
+          cover_url: item.cover_url,
+          read_url: item.file_url,
+        },
+        { is_bookmarked: next },
+      );
+      toast(next ? "Saved to your reading list" : "Removed from saved books");
+    } catch {
+      setSaved(!next);
+      toast("Couldn’t update your saved books.");
+    }
+  };
 
   if (state === "loading") {
     return <div className="glass h-[320px] animate-pulse" aria-label="Loading book" />;
@@ -42,7 +106,7 @@ function LibraryReader() {
         title={state === "missing" ? "This book isn’t available" : "We couldn’t open this book"}
         hint={
           state === "missing"
-            ? "It may have been unpublished or removed by the church office."
+            ? "It may have been removed by the church office."
             : "Check your connection and try again."
         }
         action={
@@ -67,17 +131,28 @@ function LibraryReader() {
             {item.category || "Library"}
           </p>
           <h1 className="gold-title h-display truncate text-[26px] leading-tight">{item.title}</h1>
-          <p className="truncate text-[11.5px] text-mu">
-            {item.author || "Rise-Up Bible Church"}
-            {item.created_date ? ` · ${fmtDate(item.created_date)}` : ""}
-          </p>
+          <p className="truncate text-[11.5px] text-mu">{item.author || "Rise-Up Bible Church"}</p>
         </div>
+        <BookCover src={item.cover_url} title={item.title} className="hidden h-[64px] w-[45px] flex-none sm:block" />
+        <button
+          type="button"
+          onClick={onBookmark}
+          aria-pressed={saved}
+          aria-label={saved ? "Remove from saved books" : "Save this book"}
+          className={`flex h-10 w-10 flex-none items-center justify-center rounded-full border transition-colors ${
+            saved
+              ? "border-[#ff6600] bg-[#ff6600] text-white"
+              : "border-[var(--line)] text-[var(--brand)] hover:border-[var(--brand)]"
+          }`}
+        >
+          <Bookmark className={`h-4 w-4 ${saved ? "fill-current" : ""}`} aria-hidden="true" />
+        </button>
       </div>
 
       <div className="ivory-page">
         <div className="mb-4 flex items-center justify-between">
           <span className="tag !bg-[rgba(168,112,29,0.12)] !text-[var(--ivory-accent)]">
-            {item.category || "Book"}
+            {item.category || "Study Guide"}
           </span>
           {item.file_url ? (
             <a
@@ -112,8 +187,8 @@ function LibraryReader() {
               </a>
             ) : (
               <p className="mt-6 rounded-[14px] border border-dashed border-[rgba(143,91,23,0.28)] px-4 py-3 text-[12px] text-[#7d6c56]">
-                No file has been attached to this title yet — the church office can upload the PDF,
-                EPUB or DOCX in the Library admin.
+                No file has been attached to this title yet — the church office can upload the PDF
+                in the Library admin.
               </p>
             )}
           </>
