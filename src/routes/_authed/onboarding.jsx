@@ -17,7 +17,7 @@ function OnboardingPage() {
   return (
     <div className="mx-auto w-full max-w-[580px]">
       <div className="mb-7 border-b border-[var(--line)] pb-6">
-        <Logo size={34} />
+        <Logo size={48} />
         <p className="mt-6 text-[9px] font-semibold uppercase tracking-[0.3em] text-[var(--brand)]">
           Welcome to the family
         </p>

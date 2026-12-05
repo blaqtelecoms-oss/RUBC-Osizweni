@@ -1,5 +1,5 @@
 import { Image } from "@/components/ui/image";
-import { LogoMark, Wordmark } from "@/components/brand/Logo";
+import Logo, { LogoMark } from "@/components/brand/Logo";
 
 const SANCTUARY =
   "https://media.base44.com/images/public/6af457b18b97f5ec0e39c834/2336897f5_generated_image.png";
@@ -22,7 +22,7 @@ export function AuthLayout({ title, subtitle, footer, children }) {
         />
         <div className="relative flex h-full flex-col justify-between p-10 xl:p-14">
           <div className="text-[#f4efe3]">
-            <LogoMark size={40} />
+            <LogoMark size={44} tone="light" />
           </div>
           <div>
             <p className="mb-4 text-[9px] font-semibold uppercase tracking-[0.34em] text-[#ff8a3d]">
@@ -50,7 +50,7 @@ export function AuthLayout({ title, subtitle, footer, children }) {
         <div className="w-full max-w-[400px]">
           <div className="mb-7">
             <div className="mb-6 md:hidden">
-              <LogoMark size={40} />
+              <LogoMark size={44} />
             </div>
             <p className="mb-3 flex items-center gap-2.5 text-[9px] font-semibold uppercase tracking-[0.3em] text-[var(--brand)]">
               <span className="h-px w-7 bg-[var(--brand)]" aria-hidden="true" />
@@ -65,8 +65,8 @@ export function AuthLayout({ title, subtitle, footer, children }) {
           </div>
 
           {footer ? <div className="mt-6 text-center text-[12px] text-mu">{footer}</div> : null}
-          <div className="mt-8 hidden justify-center text-mu md:flex">
-            <Wordmark className="!text-[#b3b3b3]" />
+          <div className="mt-8 hidden justify-center md:flex">
+            <Logo size={30} />
           </div>
         </div>
       </main>

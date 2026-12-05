@@ -151,7 +151,7 @@ export default function AppShell({ children }) {
       <aside className="fixed inset-y-0 left-0 z-20 hidden w-[268px] flex-col bg-[#0b0b0b] lg:flex">
         <div className="px-5 pb-6 pt-6">
           <Link to="/home" className="block text-[#f4efe3] no-underline" aria-label="Rise-Up Bible Church home">
-            <Logo size={40} />
+            <Logo size={84} tone="light" />
           </Link>
         </div>
 
@@ -204,7 +204,7 @@ export default function AppShell({ children }) {
       {/* Tablet rail */}
       <aside className="fixed inset-y-0 left-0 z-20 hidden w-[78px] flex-col items-center bg-[#0b0b0b] py-6 md:flex lg:hidden">
         <Link to="/home" aria-label="Rise-Up Bible Church home">
-          <Logo size={34} withWordmark={false} />
+          <Logo size={44} withWordmark={false} tone="light" />
         </Link>
         <div className="my-5 h-px w-6 bg-white/[0.12]" />
         <nav className="flex-1 space-y-1 overflow-y-auto px-2">
@@ -229,12 +229,7 @@ export default function AppShell({ children }) {
             aria-label="Rise-Up Bible Church home"
             className="mb-5 flex w-full items-center justify-start gap-2.5 text-left no-underline md:hidden"
           >
-            <Logo size={30} withWordmark={false} />
-            <span className="font-body text-[9.5px] font-bold uppercase leading-[1.5] tracking-[0.18em] text-mu">
-              Rise-Up
-              <br />
-              Bible Church
-            </span>
+            <Logo size={44} />
           </Link>
           {children}
         </div>

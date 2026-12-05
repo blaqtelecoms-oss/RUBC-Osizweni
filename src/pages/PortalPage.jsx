@@ -37,10 +37,10 @@ export function PortalPage() {
             <Link to="/" aria-label="Back to welcome" className="icon-btn no-underline">
               <ChevronLeft className="h-5 w-5" aria-hidden="true" />
             </Link>
-            <Logo size={38} withWordmark={false} />
+            <Logo size={40} withWordmark={false} />
           </div>
           <div className="mb-8 hidden lg:block">
-            <Logo size={54} />
+            <Logo size={76} />
           </div>
           <h1 className="gold-title h-display text-[36px] lg:text-[52px]">Welcome home</h1>
           <p className="mt-2 text-[12.5px] text-mu lg:text-[14px]">Choose how you want to enter.</p>

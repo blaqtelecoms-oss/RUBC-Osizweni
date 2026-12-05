@@ -43,7 +43,7 @@ function SplashPage() {
       <div className="relative z-10 mx-auto flex min-h-[100dvh] w-full max-w-6xl flex-col px-6 pb-8 pt-[max(28px,env(safe-area-inset-top))] lg:grid lg:grid-cols-2 lg:items-center lg:gap-16 lg:px-10 lg:pb-16">
         <div className="flex flex-1 flex-col justify-end lg:justify-center lg:py-16">
           <div className="mb-7 flex items-center gap-3.5">
-            <Logo size={58} />
+            <Logo size={76} />
           </div>
 
           <p className="mb-3 flex items-center gap-2.5 text-[9px] font-semibold uppercase tracking-[0.28em] text-[var(--brand)]">
