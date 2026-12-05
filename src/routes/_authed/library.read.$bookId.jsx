@@ -176,9 +176,13 @@ function CcelReader() {
           ? Math.min(resumeIndex, sections.length - 1)
           : firstReadableIndex(sections);
 
+      // A link can point at the title page or at a section this edition no
+      // longer has: open on the work's text rather than an empty front-matter page.
+      const landing = isFrontMatter(sections[wanted]) ? firstReadableIndex(sections) : wanted;
+
       setBook(data);
       setSaved(!!progress?.is_bookmarked);
-      setSectionIndex(wanted);
+      setSectionIndex(landing);
       setState("ready");
     })();
 
@@ -454,14 +458,26 @@ function CcelReader() {
         ) : sectionState === "error" ? (
           <div>
             <p className="font-serifd text-[16px] leading-relaxed">{sectionError}</p>
-            <button
-              type="button"
-              onClick={() => setRetryKey((key) => key + 1)}
-              className="mt-4 rounded-full border px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.12em]"
-              style={{ borderColor: palette.border, color: palette.text }}
-            >
-              Try again
-            </button>
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setRetryKey((key) => key + 1)}
+                className="rounded-full border px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.12em]"
+                style={{ borderColor: palette.border, color: palette.text }}
+              >
+                Try again
+              </button>
+              {sectionIndex < sections.length - 1 ? (
+                <button
+                  type="button"
+                  onClick={() => setSectionIndex((index) => Math.min(sections.length - 1, index + 1))}
+                  className="rounded-full border px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.12em]"
+                  style={{ borderColor: palette.border, color: palette.text }}
+                >
+                  Next section
+                </button>
+              ) : null}
+            </div>
           </div>
         ) : (
           <div
