@@ -6,6 +6,7 @@ import { createFileRoute } from "@tanstack/react-router";
 // become an open proxy. The text is cached at the edge for a day.
 const ALLOWED_HOST = /(^|\.)gutenberg\.org$/i;
 const MAX_BYTES = 20 * 1024 * 1024;
+const USER_AGENT = "RiseUpBibleChurchLibrary/1.0 (+https://rubcosizweni.com)";
 
 export const Route = createFileRoute("/api/book-text")({
   server: {
@@ -27,9 +28,12 @@ export const Route = createFileRoute("/api/book-text")({
         let upstream;
         try {
           upstream = await fetch(source.toString(), {
-            headers: { accept: "text/plain, text/html;q=0.9, */*;q=0.5" },
+            headers: {
+              accept: "text/plain, text/html;q=0.9, */*;q=0.5",
+              "user-agent": USER_AGENT,
+            },
             redirect: "follow",
-            signal: AbortSignal.timeout(20000),
+            signal: AbortSignal.timeout(30000),
           });
         } catch {
           return new Response("The book could not be reached.", { status: 502 });

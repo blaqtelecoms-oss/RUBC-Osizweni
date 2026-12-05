@@ -6,6 +6,7 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  Download,
   Moon,
   Sun,
 } from "lucide-react";
@@ -13,7 +14,7 @@ import { toast } from "sonner";
 import EmptyState from "@/components/shell/EmptyState";
 import BookCover from "@/components/library/BookCover";
 import { supabase } from "@/lib/supabase";
-import { fetchBookText, fetchClassicBook, paginateText } from "@/lib/gutendex";
+import { downloadText, fetchBookText, fetchClassicBook, paginateText } from "@/lib/gutendex";
 import { getReadingProgress, saveReadingProgress } from "@/lib/readingProgress";
 
 export const Route = createFileRoute("/_authed/library/classic/$bookId")({
@@ -58,6 +59,7 @@ function ClassicReader() {
 
   const [book, setBook] = useState(null);
   const [pages, setPages] = useState([]);
+  const [fullText, setFullText] = useState("");
   const [page, setPage] = useState(1);
   const [state, setState] = useState("loading");
   const [error, setError] = useState(null);
@@ -76,14 +78,12 @@ function ClassicReader() {
     setError(null);
     setBook(null);
     setPages([]);
+    setFullText("");
 
     (async () => {
       try {
-        const classic = await fetchClassicBook(bookId);
-        const text = await fetchBookText(classic.read_url);
-        const split = paginateText(text);
-        if (!split.length) throw new Error("That edition has no readable pages.");
-
+        // Read progress first: it also carries this book's details, which lets the
+        // reader open without waiting on the catalogue's slow single-book endpoint.
         let progress = null;
         try {
           progress = await getReadingProgress(supabase, "gutendex", bookId);
@@ -91,12 +91,18 @@ function ClassicReader() {
           // Progress is optional — the book still opens.
         }
 
+        const classic = await fetchClassicBook(bookId, progress);
+        const text = await fetchBookText(classic.read_url);
+        const split = paginateText(text);
+        if (!split.length) throw new Error("That edition has no readable pages.");
+
         const wanted = initialPage.current || progress?.current_page || 1;
         const index = Math.min(Math.max(Number(wanted) - 1, 0), split.length - 1);
 
         if (!alive) return;
         setBook(classic);
         setPages(split);
+        setFullText(text);
         setPage(index + 1);
         setSaved(!!progress?.is_bookmarked);
         setState("ready");
@@ -158,6 +164,12 @@ function ClassicReader() {
     } catch {
       // Preference only.
     }
+  };
+
+  const onDownload = () => {
+    if (!book || !fullText) return;
+    downloadText(book.title, book.author, fullText);
+    toast("Saved to your device");
   };
 
   const onBookmark = async () => {
@@ -283,6 +295,17 @@ function ClassicReader() {
             <Sun className="h-3.5 w-3.5" aria-hidden="true" />
           )}
           {theme === "cream" ? "Dark charcoal" : "Warm cream"}
+        </button>
+
+        <button
+          type="button"
+          onClick={onDownload}
+          disabled={!fullText}
+          className="flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[10px] font-semibold disabled:opacity-40"
+          style={{ borderColor: palette.border, color: palette.text }}
+        >
+          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+          Download
         </button>
 
         <span className="ml-auto text-[10px] font-semibold" style={{ color: palette.muted }}>

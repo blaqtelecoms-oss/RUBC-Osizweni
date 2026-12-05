@@ -37,15 +37,29 @@ function pickReadUrl(formats = {}) {
   );
 }
 
+/** Gutenberg stores every ebook's plain text at a predictable path. */
+export function gutenbergTextUrl(id) {
+  return `https://www.gutenberg.org/cache/epub/${id}/pg${id}.txt`;
+}
+
 export function normalizeBook(book) {
   return {
     external_id: String(book.id),
     title: book.title || "Untitled",
     author: formatAuthor(book.authors?.[0]?.name),
     cover_url: book.formats?.["image/jpeg"] || null,
-    read_url: pickReadUrl(book.formats),
+    read_url: pickReadUrl(book.formats) || gutenbergTextUrl(book.id),
     subjects: book.subjects || [],
   };
+}
+
+/**
+ * Keep the book the member just tapped, so the reader opens instantly instead of
+ * waiting on the catalogue's single-book endpoint.
+ */
+export function rememberBook(book) {
+  if (!book?.external_id) return;
+  writeLocal(`rubc-gutendex-book:${book.external_id}`, book);
 }
 
 function catalogKey(search, page) {
@@ -78,18 +92,52 @@ export async function fetchCatalog({ search = "", page = 1 } = {}) {
   return result;
 }
 
-export async function fetchClassicBook(id) {
+/**
+ * One book's details. The catalogue's single-book endpoint is slow and sometimes
+ * unavailable, so a book the member already has (their saved reading progress, or
+ * the card they tapped) is used as a fallback and the plain text is still opened
+ * from its predictable Gutenberg path.
+ */
+export async function fetchClassicBook(id, fallback = null) {
   const key = `rubc-gutendex-book:${id}`;
   const cached = readLocal(key, BOOK_TTL);
   if (cached) return cached;
 
-  const response = await fetch(`/api/gutendex?id=${encodeURIComponent(id)}`, {
-    headers: { accept: "application/json" },
-  });
-  if (!response.ok) throw new Error(`That book responded ${response.status}.`);
-  const book = normalizeBook(await response.json());
-  writeLocal(key, book);
-  return book;
+  try {
+    const response = await fetch(`/api/gutendex?id=${encodeURIComponent(id)}`, {
+      headers: { accept: "application/json" },
+    });
+    if (!response.ok) throw new Error(`That book responded ${response.status}.`);
+    const book = normalizeBook(await response.json());
+    writeLocal(key, book);
+    return book;
+  } catch (error) {
+    if (!fallback) throw error;
+    const book = {
+      external_id: String(id),
+      title: fallback.title || "Untitled",
+      author: fallback.author || "Unknown Author",
+      cover_url: fallback.cover_url || null,
+      read_url: fallback.read_url || gutenbergTextUrl(id),
+      subjects: [],
+    };
+    writeLocal(key, book);
+    return book;
+  }
+}
+
+/** Save a book's plain text to the member's device. */
+export function downloadText(title, author, text) {
+  const name = [title, author].filter(Boolean).join(" — ").replace(/[\\/:*?"<>|]+/g, " ").trim();
+  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${name || "book"}.txt`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function htmlToText(html) {

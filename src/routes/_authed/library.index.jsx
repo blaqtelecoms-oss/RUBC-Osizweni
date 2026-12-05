@@ -20,7 +20,7 @@ import {
 } from "@/components/library/ContinueReading";
 import { supabase } from "@/lib/supabase";
 import { listReadingProgress, toggleBookmark } from "@/lib/readingProgress";
-import { CLASSIC_FILTERS, fetchCatalog } from "@/lib/gutendex";
+import { CLASSIC_FILTERS, fetchCatalog, rememberBook } from "@/lib/gutendex";
 
 export const Route = createFileRoute("/_authed/library/")({
   head: () => ({ meta: [{ title: "Library — Rise-Up Bible Church" }] }),
@@ -375,6 +375,7 @@ function LibraryPage() {
                       <Link
                         to="/library/classic/$bookId"
                         params={{ bookId: book.external_id }}
+                        onClick={() => rememberBook(book)}
                         className="block no-underline"
                       >
                         <div className="mb-3 h-[132px] w-full">
