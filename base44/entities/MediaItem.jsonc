@@ -1,0 +1,81 @@
+{
+  "name": "MediaItem",
+  "type": "object",
+  "properties": {
+    "title": {
+      "type": "string",
+      "title": "Title"
+    },
+    "description": {
+      "type": "string",
+      "title": "Description"
+    },
+    "source": {
+      "type": "string",
+      "title": "Source",
+      "enum": [
+        "youtube",
+        "upload"
+      ],
+      "enumColors": [
+        "red",
+        "blue"
+      ],
+      "default": "youtube"
+    },
+    "youtube_url": {
+      "type": "string",
+      "title": "YouTube link"
+    },
+    "file_url": {
+      "type": "string",
+      "title": "Video file"
+    },
+    "thumbnail_url": {
+      "type": "string",
+      "title": "Thumbnail"
+    },
+    "duration_s": {
+      "type": "number",
+      "title": "Duration (seconds)"
+    },
+    "published": {
+      "type": "boolean",
+      "title": "Published",
+      "default": false
+    }
+  },
+  "required": [
+    "title",
+    "source"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "data.published": true
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}
