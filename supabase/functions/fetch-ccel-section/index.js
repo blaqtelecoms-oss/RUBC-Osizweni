@@ -46,6 +46,82 @@ const NO_READER = /there does not appear to be a reader compatible version/i;
 const ERROR_PAGE =
   /Error\s*-\s*Christian Classics Ethereal Library|Something went wrong|VIEWNAME is \d+|page (?:could not be found|not found)/i;
 
+// Stored chapters. CCEL answers this function with HTTP 403 (its "Establishing a
+// secure connection" challenge), so a section already saved in
+// `ccel_book_sections` is served from Supabase and never depends on CCEL being
+// reachable. The service role bypasses RLS; members only read.
+const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") || "").replace(/\/+$/, "");
+const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+const REST = `${SUPABASE_URL}/rest/v1`;
+
+function restHeaders(extra = {}) {
+  return { apikey: SERVICE_KEY, authorization: `Bearer ${SERVICE_KEY}`, ...extra };
+}
+
+/** The catalogue row a section belongs to, with its place in the contents. */
+async function findBook(author, work, section) {
+  if (!SUPABASE_URL || !SERVICE_KEY) return null;
+  try {
+    const query =
+      `${REST}/ccel_library_books?select=id,sections&author_slug=eq.${encodeURIComponent(author)}` +
+      `&work_slug=eq.${encodeURIComponent(work)}&limit=1`;
+    const response = await fetch(query, { headers: restHeaders() });
+    if (!response.ok) return null;
+    const rows = await response.json();
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row?.id) return null;
+    const contents = Array.isArray(row.sections) ? row.sections : [];
+    const meta = contents.find((entry) => entry?.slug === section);
+    return {
+      id: row.id,
+      index: Number(meta?.order) || 0,
+      title: meta?.title || section,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** A chapter saved earlier, which spares CCEL a live request entirely. */
+async function storedSection(bookId, section) {
+  if (!bookId) return "";
+  try {
+    const query =
+      `${REST}/ccel_book_sections?select=html_content&book_id=eq.${encodeURIComponent(bookId)}` +
+      `&section_slug=eq.${encodeURIComponent(section)}&limit=1`;
+    const response = await fetch(query, { headers: restHeaders() });
+    if (!response.ok) return "";
+    const rows = await response.json();
+    return (Array.isArray(rows) && rows[0]?.html_content) || "";
+  } catch {
+    return "";
+  }
+}
+
+/** Remember a live chapter so the next reader does not need CCEL at all. */
+async function storeSection(book, section, html) {
+  if (!book?.id || !html) return;
+  try {
+    await fetch(`${REST}/ccel_book_sections?on_conflict=book_id,section_slug`, {
+      method: "POST",
+      headers: restHeaders({
+        "content-type": "application/json",
+        prefer: "resolution=merge-duplicates,return=minimal",
+      }),
+      body: JSON.stringify({
+        book_id: book.id,
+        section_slug: section,
+        section_index: book.index,
+        title: book.title,
+        html_content: html,
+        updated_at: new Date().toISOString(),
+      }),
+    });
+  } catch {
+    // Best effort: the reader already has the text.
+  }
+}
+
 const CORS = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, OPTIONS",
@@ -288,8 +364,15 @@ Deno.serve(async (req) => {
     return json({ error: "A valid author, work and section are required." }, 400);
   }
 
+  const book = await findBook(author, work, section);
+  const stored = await storedSection(book?.id, section);
+  if (stored) return json({ html: stored, source: "stored" });
+
   const { html, attempts } = await readSection(author, work, section);
-  if (html) return json({ html, source: `https://${ALLOWED_HOST}/ccel/${author}/${work}/${section}.html` });
+  if (html) {
+    await storeSection(book, section, html);
+    return json({ html, source: `https://${ALLOWED_HOST}/ccel/${author}/${work}/${section}.html` });
+  }
 
   return json(
     {

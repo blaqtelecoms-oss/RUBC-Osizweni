@@ -5,6 +5,21 @@ The library's backend lives in the app's Supabase project.
 - `migrations/20261205120000_ccel_library.sql` creates `ccel_library_books` and
   `book_reading_progress`, enables RLS, migrates the church's existing uploads and
   seeds the first curated CCEL classics.
+- `migrations/20261205140000_ccel_book_sections.sql` adds `ccel_book_sections`
+  (one row per chapter, readable by signed-in members). CCEL answers the Edge
+  Function with HTTP 403 (its "Establishing a secure connection" challenge), so
+  the reader no longer depends on live fetches: `fetch-ccel-section` serves a
+  stored section first and writes every live chapter it does fetch back here.
+- `scripts/sync-ccel-sections.mjs` pre-populates `ccel_book_sections` for curated
+  works, fetching ccel.org directly and storing the sanitized text. Run it for one
+  work or for every featured one:
+
+  ```bash
+  SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... \
+    node supabase/scripts/sync-ccel-sections.mjs --book=spurgeon/grace
+  ```
+
+  Sections already stored are skipped (`--force` re-fetches them).
 - `scripts/sync-ccel-catalogue.mjs` fills `ccel_library_books` with the whole CCEL
   catalogue (about 1,300 works) read from CCEL's author index. It is additive and
   safe to re-run; church uploads and hand-written descriptions are never touched.

@@ -20,7 +20,21 @@ const SECTION_CACHE_PREFIX = "rubc-ccel-section:";
 // A cached value that is really CCEL's own error page (or one of our failures)
 // must never be rendered as a chapter.
 const CACHED_ERROR =
-  /Error\s*-\s*Christian Classics Ethereal Library|There does not appear to be a reader compatible version|That section could not be loaded|CCEL responded \d+/i;
+  /Error\s*-\s*Christian Classics Ethereal Library|There does not appear to be a reader compatible version|That section could not be loaded|CCEL responded \d+|Establishing a secure connection|blocking automated requests/i;
+// CCEL answers automated requests with its "Establishing a secure connection"
+// challenge (HTTP 403) instead of the chapter: that is a block, not a bug.
+const CCEL_CHALLENGE =
+  /Establishing a secure connection|Just a moment|Enable JavaScript and cookies|blocking automated requests/i;
+
+/** CCEL's bot challenge is a block, not a missing chapter: say so plainly. */
+function challengeError(status, upstream) {
+  if (status !== 403 && !CCEL_CHALLENGE.test(String(upstream || ""))) return null;
+  const error = new Error(
+    "CCEL is blocking automated requests for this book right now (HTTP 403), so this chapter can’t be fetched. Please try again later.",
+  );
+  error.status = 403;
+  return error;
+}
 const memoryCache = new Map();
 
 /**
@@ -169,13 +183,15 @@ export async function fetchCcelWork(authorSlug, workSlug) {
   }
   if (!response.ok) {
     let detail = "";
+    let upstream = "";
     try {
       const body = await response.json();
-      if (body?.error) detail = `: ${body.error}`;
+      upstream = body?.error || "";
+      if (upstream) detail = `: ${upstream}`;
     } catch {
       // Keep the status alone when the body isn't JSON.
     }
-    throw new Error(`CCEL responded ${response.status}${detail}`);
+    throw challengeError(response.status, upstream) || new Error(`CCEL responded ${response.status}${detail}`);
   }
 
   const data = await response.json();
@@ -252,12 +268,16 @@ export async function fetchCcelSection(book, section, edition = null) {
   }
   if (!response.ok) {
     let detail = "";
+    let upstream = "";
     try {
       const body = await response.json();
-      if (body?.error) detail = `: ${body.error}`;
+      upstream = body?.error || "";
+      if (upstream) detail = `: ${upstream}`;
     } catch {
       // A non-JSON body (a proxy or gateway error page) still gets the status.
     }
+    const blocked = challengeError(response.status, upstream);
+    if (blocked) throw blocked;
     const error = new Error(`CCEL responded ${response.status}${detail}`);
     error.status = response.status;
     throw error;
