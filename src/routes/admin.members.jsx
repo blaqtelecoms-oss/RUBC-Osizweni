@@ -10,7 +10,7 @@ import { billingRoles, ROLE_OPTIONS } from "@/lib/roles";
 import { csvDownload, fmtDate, initials } from "@/lib/format";
 import { inviteMember, updateMember } from "@/lib/server-fns";
 
-export const Route = createFileRoute("/_authed/admin/members")({
+export const Route = createFileRoute("/admin/members")({
   head: () => ({ meta: [{ title: "Members — Rise-Up Bible Church" }] }),
   component: AdminMembers
 });

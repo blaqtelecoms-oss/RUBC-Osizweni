@@ -8,7 +8,7 @@ import Drawer from "@/components/admin/Drawer";
 import { base44 } from "@/api/base44Client";
 import { fmtDate, fmtTime } from "@/lib/format";
 
-export const Route = createFileRoute("/_authed/admin/events")({
+export const Route = createFileRoute("/admin/events")({
   head: () => ({ meta: [{ title: "Events calendar — Rise-Up Bible Church" }] }),
   component: AdminEvents
 });

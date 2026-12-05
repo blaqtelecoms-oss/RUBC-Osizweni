@@ -31,7 +31,7 @@ function SplashPage() {
   // Signed-in visitors go straight to their portal.
   useEffect(() => {
     if (isLoadingAuth || !isAuthenticated) return;
-    navigate({ to: user?.role === "admin" ? "/admin" : "/home", replace: true });
+    navigate({ to: "/home", replace: true });
   }, [isAuthenticated, isLoadingAuth, user, navigate]);
 
   const start = () => navigate({ to: "/portal" });

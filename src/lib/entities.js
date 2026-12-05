@@ -36,7 +36,7 @@ function buildEntity(supabase, table) {
       if (sort) query = order(query, sort);
       const { data, error } = await query;
       if (error) throw error;
-      return data ?? [];
+      return { items: data ?? [] };
     },
 
     async filter(where = {}, options = {}) {

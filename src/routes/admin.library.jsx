@@ -7,7 +7,7 @@ import EmptyState from "@/components/shell/EmptyState";
 import Drawer from "@/components/admin/Drawer";
 import { base44 } from "@/api/base44Client";
 
-export const Route = createFileRoute("/_authed/admin/library")({
+export const Route = createFileRoute("/admin/library")({
   head: () => ({ meta: [{ title: "Library admin — Rise-Up Bible Church" }] }),
   component: AdminLibrary
 });

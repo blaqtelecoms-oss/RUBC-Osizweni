@@ -3,11 +3,11 @@ import { ChevronLeft, ChevronRight, ShieldCheck, UserRound } from "lucide-react"
 import { Backdrop } from "@/components/brand/Backdrop";
 import Logo from "@/components/brand/Logo";
 
-function PortalCard({ icon: Icon, title, copy, returnTo }) {
+function PortalCard({ icon: Icon, title, copy, to = "/login", returnTo }) {
   return (
     <Link
-      to="/login"
-      search={{ returnTo }}
+      to={to}
+      search={returnTo ? { returnTo } : {}}
       className="group block rounded-[16px] border border-white/10 bg-[linear-gradient(150deg,#211c14,#0a0a0a_72%)] p-6 text-[#f5f1e7] no-underline shadow-[0_30px_60px_-46px_rgba(20,17,12,0.9)] transition-all hover:border-[rgba(201,167,107,0.5)]"
     >
       <div className="flex items-center gap-4">
@@ -61,8 +61,8 @@ export function PortalPage() {
           <PortalCard
             icon={ShieldCheck}
             title="Admin portal"
-            copy="Members, library, media, calendar and finance"
-            returnTo="/admin"
+            copy="Password required — members, library, media, calendar and finance"
+            to="/admin"
           />
           <p className="pt-2 text-center text-[11px] text-mu">
             Rise-Up Bible Church · Psalm 119:105

@@ -8,7 +8,7 @@ import GivingChart from "@/components/admin/GivingChart";
 import { base44 } from "@/api/base44Client";
 import { fmtDate, R } from "@/lib/format";
 
-export const Route = createFileRoute("/_authed/admin/")({
+export const Route = createFileRoute("/admin/")({
   head: () => ({ meta: [{ title: "Admin dashboard — Rise-Up Bible Church" }] }),
   component: AdminDashboard
 });

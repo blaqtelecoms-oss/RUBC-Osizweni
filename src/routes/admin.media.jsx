@@ -8,7 +8,7 @@ import Drawer from "@/components/admin/Drawer";
 import { base44 } from "@/api/base44Client";
 import { youtubeId, youtubeThumb } from "@/lib/media";
 
-export const Route = createFileRoute("/_authed/admin/media")({
+export const Route = createFileRoute("/admin/media")({
   head: () => ({ meta: [{ title: "Media admin — Rise-Up Bible Church" }] }),
   component: AdminMedia,
 });

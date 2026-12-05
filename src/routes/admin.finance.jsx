@@ -10,7 +10,7 @@ import { base44 } from "@/api/base44Client";
 import { csvDownload, fmtDate, R } from "@/lib/format";
 import { useList } from "@/lib/useList";
 
-export const Route = createFileRoute("/_authed/admin/finance")({
+export const Route = createFileRoute("/admin/finance")({
   head: () => ({ meta: [{ title: "Finance — Rise-Up Bible Church" }] }),
   component: AdminFinance
 });
