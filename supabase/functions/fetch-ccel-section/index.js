@@ -31,6 +31,10 @@ const MAX_FRAGMENT = 400 * 1024;
 const MAX_XML_BYTES = 4 * 1024 * 1024;
 const USER_AGENT = "RiseUpBibleChurchLibrary/1.0 (+https://rubcosizweni.com)";
 const NO_READER = /there does not appear to be a reader compatible version/i;
+// CCEL answers a missing or broken page with its own error page (HTTP 200), which
+// must never be shown as a chapter.
+const ERROR_PAGE =
+  /Error\s*-\s*Christian Classics Ethereal Library|Something went wrong|VIEWNAME is \d+|page (?:could not be found|not found)/i;
 
 const CORS = {
   "access-control-allow-origin": "*",
@@ -173,13 +177,13 @@ async function readSection(author, work, section) {
   const base = `https://${ALLOWED_HOST}/ccel/${author}/${work}/${section}.html`;
 
   const fragment = await fetchText(`${base}?html=true`, "text/html");
-  if (fragment && !NO_READER.test(fragment) && !/error\s*-\s*christian classics/i.test(fragment)) {
+  if (fragment && !NO_READER.test(fragment) && !ERROR_PAGE.test(fragment)) {
     const html = sanitizeCcelHtml(fragment);
     if (textLength(html) >= THIN_TEXT) return html;
   }
 
   const page = await fetchText(base, "text/html");
-  if (page && !NO_READER.test(page)) {
+  if (page && !NO_READER.test(page) && !ERROR_PAGE.test(page)) {
     const html = sanitizeCcelHtml(extractContent(page));
     if (textLength(html) >= THIN_TEXT) return html;
   }
@@ -189,11 +193,11 @@ async function readSection(author, work, section) {
 
   // A heading-only section (a chapter the volume splits into parts): the reader
   // shows its sub-sections, so return the heading rather than an error.
-  if (fragment && !NO_READER.test(fragment)) {
+  if (fragment && !NO_READER.test(fragment) && !ERROR_PAGE.test(fragment)) {
     const html = sanitizeCcelHtml(fragment);
     if (textLength(html) > 0) return html;
   }
-  if (page && !NO_READER.test(page)) {
+  if (page && !NO_READER.test(page) && !ERROR_PAGE.test(page)) {
     const html = sanitizeCcelHtml(extractContent(page));
     if (textLength(html) > 0) return html;
   }

@@ -23,6 +23,9 @@ const ALLOWED_HOST = "www.ccel.org";
 const SLUG = /^(?!.*\.\.)[A-Za-z0-9._-]{1,120}$/;
 const MAX_SECTIONS = 2000;
 const NO_READER = /there does not appear to be a reader compatible version/i;
+// CCEL's own error page, served with HTTP 200 for a missing or broken section.
+const ERROR_PAGE =
+  /Error\s*-\s*Christian Classics Ethereal Library|Something went wrong|VIEWNAME is \d+|page (?:could not be found|not found)/i;
 const SKIP_NAME = /^(toc|index|Page_|copyright|privacy|email)/i;
 const VOLUME_PREFIX = /^(anf0[1-9]|npnf[12]\d\d)$/i;
 const USER_AGENT = "RiseUpBibleChurchLibrary/1.0 (+https://rubcosizweni.com)";
@@ -238,7 +241,11 @@ async function resolveWork(author, work, depth = 0) {
     const firstPage = await fetchPage(
       `/ccel/${edition.author}/${edition.work}/${sections[0].slug}.html`,
     );
-    const readable = !!firstPage && !NO_READER.test(firstPage) && contentLength(firstPage) > 200;
+    const readable =
+      !!firstPage &&
+      !NO_READER.test(firstPage) &&
+      !ERROR_PAGE.test(firstPage) &&
+      contentLength(firstPage) > 200;
     if (!readable) {
       const viaVolume =
         fallback && fallback.slug !== sections[0].slug ? await volumeTree(fallback) : null;

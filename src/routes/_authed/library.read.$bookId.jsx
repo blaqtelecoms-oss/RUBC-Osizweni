@@ -61,6 +61,21 @@ function readPref(key, fallback) {
   }
 }
 
+// CCEL puts a title page, preface and indexes before the text. Opening a book on
+// one of those reads as an empty page, so a fresh open skips them.
+const FRONT_MATTER =
+  /^(title page|copyright|contents|table of contents|preface|foreword|introduction|introductory|dedication|acknowledg|abbreviations|bibliograph|index|indexes|errata|editor|translator|note on the text|list of)/i;
+
+function isFrontMatter(section) {
+  return FRONT_MATTER.test(String(section?.title || "").trim());
+}
+
+/** The first section that is the work itself, not its front matter. */
+function firstReadableIndex(sections) {
+  const index = (sections || []).findIndex((section) => !isFrontMatter(section));
+  return index >= 0 ? index : 0;
+}
+
 function CcelReader() {
   const { bookId } = Route.useParams();
   const search = Route.useSearch();
@@ -145,9 +160,21 @@ function CcelReader() {
       }
       if (!alive) return;
 
+      const savedIndex = progress?.current_section_slug
+        ? sections.findIndex((item) => item.slug === progress.current_section_slug)
+        : progress?.current_section_index > 0
+          ? Number(progress.current_section_index)
+          : -1;
+      // Progress parked on a title page or preface is where the old reader always
+      // started, not a place the member chose: open on the text instead.
+      const resumeIndex =
+        savedIndex > 0 || (savedIndex === 0 && !isFrontMatter(sections[0])) ? savedIndex : -1;
+
       const wanted = search.section
         ? sectionIndexFor({ sections }, search.section)
-        : sectionIndexFor({ sections }, progress?.current_section_index || 0);
+        : resumeIndex >= 0
+          ? Math.min(resumeIndex, sections.length - 1)
+          : firstReadableIndex(sections);
 
       setBook(data);
       setSaved(!!progress?.is_bookmarked);

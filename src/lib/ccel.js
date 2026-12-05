@@ -81,8 +81,11 @@ export function bookLink(book, progress = null) {
   if (book.source === "church") {
     return { to: "/library/$itemId", params: { itemId: book.id } };
   }
+  // Progress parked on the first section is a title page, not a place to resume:
+  // the reader opens on the work's text instead.
+  const index = progress?.current_section_index || 0;
   const section =
-    progress?.current_section_slug || sectionAt(book, progress?.current_section_index || 0)?.slug;
+    index > 0 ? progress?.current_section_slug || sectionAt(book, index)?.slug : null;
   return {
     to: "/library/read/$bookId",
     params: { bookId: book.id },

@@ -40,6 +40,9 @@ const headers = {
 
 function decode(text) {
   return String(text || "")
+    // Numeric entities (&#039;, &#8217; …) come straight from the index page.
+    .replace(/&#x([0-9a-f]+);/gi, (match, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (match, code) => String.fromCodePoint(Number(code)))
     .replace(/&nbsp;/gi, " ")
     .replace(/&amp;/gi, "&")
     .replace(/&quot;/gi, '"')
